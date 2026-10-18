@@ -1,4 +1,10 @@
+<div align="center">
+
+<img src="assets/logo.svg" width="96" alt="">
+
 # folio
+
+Search for a book or paper from the terminal, pick one, and get a well-named file.
 
 [![ci](https://github.com/jonaprieto/folio/actions/workflows/ci.yml/badge.svg)](https://github.com/jonaprieto/folio/actions/workflows/ci.yml)
 [![python](https://img.shields.io/badge/python-3.9%2B-3776ab)](https://www.python.org)
@@ -6,38 +12,18 @@
 [![license](https://img.shields.io/github/license/jonaprieto/folio)](LICENSE)
 [![Homebrew](https://img.shields.io/badge/brew-jonaprieto%2Ffolio-fbb040?logo=homebrew)](#install)
 
-Search for a book or paper from the terminal, pick one, and get a well-named file. Open-access papers come straight from their publisher: give `folio` a DOI, an [arXiv](https://arxiv.org) id or a link to the paper's page. Everything else goes through [Library Genesis](https://libgen.li) and [Anna's Archive](https://annas-archive.gl), with the download checked against its md5. `folio` hosts nothing itself.
+</div>
+
+![folio searching for Introduction to Algorithms, then downloading result 2 as 2022-cormen-introduction-to-algorithms-4.pdf](assets/demo.svg)
+
+- Open-access papers come straight from their publisher: give `folio` a DOI, an [arXiv](https://arxiv.org) id or a link to the paper's page.
+- Everything else goes through [Library Genesis](https://libgen.li) and [Anna's Archive](https://annas-archive.gl), with the download checked against its md5. `folio` hosts nothing itself.
+- Files land in `~/Downloads` as `year-author-title.ext`, never overwriting one already there.
+- `search` and `get` never prompt, and `search --json` gives structured results, so scripts and AI agents can drive them.
+- One Python file with no dependencies beyond the standard library.
 
 > [!WARNING]
 > Anna's Archive and Library Genesis are shadow libraries. Much of what they hold is under copyright, and downloading it can be illegal where you live. Both sites have been sued, and their domains get seized and blocked. Use `folio` only for material you have the right to access, such as public domain works, openly licensed books and papers, or copies you already own. You are responsible for what you download. See [Legal](#legal).
-
-```
-$ folio introduction to algorithms
-
-   2  Introduction to Algorithms 4
-      Thomas H. Cormen, Charles E. Leiserson et al.
-       PDF   12 MB  2022
-
-   3  Introduction to Algorithms 3rd edition
-      Leiserson, Charles E., Rivest, Ronald L. et al.
-       PDF   5 MB  2009
-
-  10 of 100+ shown   2 download  1,3-5 several  i2 info  t2 torrent  m more  any text new search  q quit
-folio> 2
-  [2] Introduction to Algorithms 4  pdf, 12 MB
-  trying libgen.li ...
-  saved ~/Downloads/2022-cormen-introduction-to-algorithms-4.pdf
-```
-
-```
-$ folio get 10.4230/LIPIcs.ECOOP.2023.9 arXiv:1706.03762 -o papers
-  trying drops.dagstuhl.de ...
-papers/2023-de-porre-verifx-correct-replicated-data-types-for.pdf
-  trying arxiv.org ...
-papers/2017-vaswani-attention-is-all-you-need.pdf
-```
-
-`folio` is a single Python file with no dependencies beyond the standard library.
 
 ## Install
 
@@ -60,6 +46,18 @@ folio selftest
 Or clone the repo and symlink `folio` into a directory on your `PATH`.
 
 ## Usage
+
+Run `folio` with a query to search, then type a result's number to download it. To fetch papers you already know, pass their DOIs, arXiv ids or links to `folio get`:
+
+```
+$ folio get 10.4230/LIPIcs.ECOOP.2023.9 arXiv:1706.03762 -o papers
+  trying drops.dagstuhl.de ...
+papers/2023-de-porre-verifx-correct-replicated-data-types-for.pdf
+  trying arxiv.org ...
+papers/2017-vaswani-attention-is-all-you-need.pdf
+```
+
+All commands:
 
 ```
 folio [query...]                        interactive: search, pick by number, download
@@ -96,7 +94,14 @@ folio get https://drops.dagstuhl.de/entities/document/10.4230/LIPIcs.ECOOP.2023.
 
 `folio` opens the page (following the DOI) and reads the `citation_pdf_url` meta tag that publishers add for Google Scholar, which is how [DROPS](https://drops.dagstuhl.de), arXiv and most open-access venues name their PDF; a `<link type="application/pdf">` tag, which [Zenodo](https://zenodo.org) uses, works too. The title, authors and year for the filename come from the same tags. The link counts only if it really serves a PDF, so a paywalled paper yields nothing here and falls through to LibGen.
 
-No publisher is special-cased, so any site that follows the convention works. A probe in 2026-10 got PDFs from arXiv, DROPS, Zenodo, bioRxiv, HAL, PLOS, Nature, Springer and BMC, Cambridge, Frontiers, Copernicus, JOSS, Quantum, LMCS, EPTCS, the ACL Anthology, JMLR, PMLR and NeurIPS. Sites behind a browser challenge gave nothing even for open-access papers: ACM, Wiley, Oxford, PNAS, Science, Royal Society, MDPI, PeerJ, eLife, IEEE, Elsevier, PubMed Central, OpenReview and IACR ePrint.
+No publisher is special-cased, so any site that follows the convention works.
+
+<details>
+<summary>Which publishers worked in a 2026-10 probe</summary>
+
+PDFs came from arXiv, DROPS, Zenodo, bioRxiv, HAL, PLOS, Nature, Springer and BMC, Cambridge, Frontiers, Copernicus, JOSS, Quantum, LMCS, EPTCS, the ACL Anthology, JMLR, PMLR and NeurIPS. Sites behind a browser challenge gave nothing even for open-access papers: ACM, Wiley, Oxford, PNAS, Science, Royal Society, MDPI, PeerJ, eLife, IEEE, Elsevier, PubMed Central, OpenReview and IACR ePrint.
+
+</details>
 
 In `search` and at the prompt, the open-access copy is the first result, marked `open access`, above whatever LibGen has for the same DOI. In `--json` it has an empty `md5` plus `url` (the PDF) and `page` (what to pass to `folio get`). `folio get` exits 1 for a DOI with no open PDF; `folio search` the same DOI to look in LibGen.
 
@@ -115,10 +120,7 @@ folio get 10.4230/LIPIcs.ECOOP.2023.9 arXiv:1706.03762 -o papers
 
 `search` takes `-n N` (default 20), `--ext pdf,epub`, `--year 2017` or a range like `2015-2020`, `--lang English`, and `--articles` or `--books`; `--json` prints an array of `md5`, `title`, `author`, `year`, `lang`, `size`, `ext` and `article`. It exits 1 when nothing matches. `get` takes several md5s, DOIs, arXiv ids or links, prints one saved path per line on stdout, keeps progress on stderr, and exits 1 if any download failed.
 
-DOIs work in both `search` and the interactive prompt: use the bare identifier,
-`doi:10.…`, or a `doi.org/10.…` link with or without `http://` or `https://`.
-Legacy `dx.doi.org` links work too. Results include only downloadable files;
-LibGen may know a DOI's metadata without having its file.
+DOIs work in both `search` and the interactive prompt: use the bare identifier, `doi:10.…`, or a `doi.org/10.…` link with or without `http://` or `https://`. Legacy `dx.doi.org` links work too. Results include only downloadable files; LibGen may know a DOI's metadata without having its file.
 
 [`skills/folio/SKILL.md`](skills/folio/SKILL.md) teaches Claude Code and other agents to use it. Install it with
 
@@ -126,7 +128,9 @@ LibGen may know a DOI's metadata without having its file.
 mkdir -p ~/.claude/skills && ln -s "$PWD/skills/folio" ~/.claude/skills/folio
 ```
 
-## Where files come from
+## How it works
+
+### Where files come from
 
 A DOI, an arXiv id or a link is tried at the publisher first; see [Open access](#open-access). Search uses [libgen.li](https://libgen.li), because [Anna's Archive search](https://annas-archive.gl/search) sits behind a browser challenge.
 
@@ -158,7 +162,7 @@ Anna's Archive publishes its [whole collection as torrents](https://annas-archiv
 
 A file is kept only if its md5 matches the one you picked. Gateways often answer with an HTML page and a success status, so the md5 is what decides. An open-access PDF has no md5 to match; it is kept if it is a PDF.
 
-## Filenames
+### Filenames
 
 Downloads are named `[year]-[author]-[title]` in lowercase with ASCII-only words and the title cut at 40 characters on a word boundary, the Reference preset from [papershelf](https://github.com/jonaprieto/papershelf), for example `2022-cormen-introduction-to-algorithms-4.pdf`. A field the source does not give, such as the year on Zenodo, is left out. An existing file is never overwritten; the new one gets an md5 suffix instead.
 
