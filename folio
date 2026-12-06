@@ -33,7 +33,9 @@ Env:
   AA_KEY        Anna's Archive member secret key
   AA_DOMAIN     default annas-archive.gl;  LG_DOMAIN  default libgen.li
 """
-import argparse, functools, hashlib, html, json, os, re, shutil, subprocess, sys, textwrap, unicodedata
+import argparse, errno, functools, hashlib, html, json, os, re, shutil, subprocess, sys, textwrap, unicodedata
+from itertools import count
+from tempfile import NamedTemporaryFile
 import urllib.error, urllib.parse, urllib.request
 
 AA = "https://" + os.environ.get("AA_DOMAIN", "annas-archive.gl")
@@ -132,13 +134,51 @@ def safe_name(name, md5):
     return (stem or md5) + ext
 
 
-def free_path(outdir, name, md5):
-    """Never overwrite: add the md5 prefix when the name is taken."""
-    path = os.path.join(outdir, name)
-    if os.path.exists(path):
-        stem, ext = os.path.splitext(name)
-        path = os.path.join(outdir, f"{stem} ({md5[:8]}){ext}")
-    return path
+def copy_exclusive(temporary, destination):
+    """Write a verified copy on filesystems that cannot publish with a hard link."""
+    with open(temporary, "rb") as source:
+        target = open(destination, "xb")
+        try:
+            with target:
+                shutil.copyfileobj(source, target)
+        except BaseException:
+            try:
+                os.unlink(destination)
+            except OSError:
+                pass
+            raise
+
+
+def publish_download(temporary, outdir, name, digest):
+    """Claim an unused filename when publishing a verified download."""
+    stem, ext = os.path.splitext(name)
+    use_links = True
+    unsupported = (errno.EPERM, errno.ENOSYS, errno.ENOTSUP, errno.EOPNOTSUPP, errno.EXDEV)
+    for attempt in count():
+        if attempt:
+            suffix = digest[:8] if attempt == 1 else f"{digest[:8]}-{attempt}"
+            basename = f"{stem} ({suffix}){ext}"
+        else:
+            basename = name
+        destination = os.path.join(outdir, basename)
+        try:
+            if use_links:
+                try:
+                    os.link(temporary, destination)
+                    return destination
+                except FileExistsError:
+                    raise
+                except OSError as error:
+                    # Windows also reports unsupported links from CreateHardLink
+                    # as ERROR_INVALID_FUNCTION (1) or ERROR_NOT_SUPPORTED (50).
+                    winerror = getattr(error, "winerror", None)
+                    if error.errno not in unsupported and winerror not in (1, 50):
+                        raise
+                    use_links = False
+            copy_exclusive(temporary, destination)
+            return destination
+        except FileExistsError:
+            continue
 
 
 def is_isbn(d):
@@ -232,9 +272,12 @@ def download(url, outdir, md5, name):
     md5 None is an open-access PDF: nothing to match, so it must at least start like a PDF.
     """
     h, head = hashlib.md5(), b""
-    tmp = os.path.join(outdir, (md5 or hashlib.md5(url.encode()).hexdigest()) + ".part")
+    tmp = None
     try:
-        with fetch(url, 60, UA if md5 else OA_UA) as r, open(tmp, "wb") as f:
+        with fetch(url, 60, UA if md5 else OA_UA) as r, NamedTemporaryFile(
+            dir=outdir, prefix=".folio-", suffix=".part", delete=False
+        ) as f:
+            tmp = f.name
             cd = re.search(r"filename\*?=(?:UTF-8'')?\"?([^\";]+)", r.headers.get("Content-Disposition", ""))
             size, done = int(r.headers.get("Content-Length") or 0), 0
             while chunk := r.read(1 << 16):
@@ -251,12 +294,13 @@ def download(url, outdir, md5, name):
         if digest != md5 if md5 else b"%PDF" not in head:
             return None
         name = name or (urllib.parse.unquote(cd.group(1)) if cd else digest + (".bin" if md5 else ".pdf"))
-        path = free_path(outdir, safe_name(name, digest), digest)
-        os.replace(tmp, path)
-        return path
+        return publish_download(tmp, outdir, safe_name(name, digest), digest)
     finally:
-        if os.path.exists(tmp):
-            os.remove(tmp)
+        if tmp is not None:
+            try:
+                os.unlink(tmp)
+            except FileNotFoundError:
+                pass
 
 
 def normalize_query(query):
@@ -814,9 +858,66 @@ def selftest():
     assert safe_name("../../.zshrc", m) == "zshrc" and safe_name("..", m) == m
     assert safe_name("a\\b\x1b.pdf", m) == "b.pdf" and len(safe_name("x" * 400 + ".pdf", m).encode()) <= 190
     import time
+    from concurrent.futures import ThreadPoolExecutor
+    from io import BytesIO
+    from pathlib import Path
+    from threading import Barrier
+
+    class TestDownload(BytesIO):
+        headers = {"Content-Length": "5"}
+
     with tempfile.TemporaryDirectory() as d:
-        open(os.path.join(d, "a.pdf"), "w").close()
-        assert free_path(d, "a.pdf", m).endswith("a (5d41402a).pdf")
+        original = Path(d) / "a.pdf"
+        collision = Path(d) / f"a ({m[:8]}).pdf"
+        original.write_bytes(b"existing original")
+        collision.write_bytes(b"existing alternate")
+        with patch.dict(download.__globals__, fetch=lambda *args: TestDownload(b"hello")):
+            saved = Path(download("https://example.test/a.pdf", d, m, "a.pdf"))
+        assert saved.name == f"a ({m[:8]}-2).pdf"
+        assert saved.read_bytes() == b"hello"
+        assert original.read_bytes() == b"existing original"
+        assert collision.read_bytes() == b"existing alternate"
+        assert set(Path(d).iterdir()) == {original, collision, saved}
+
+        no_links = OSError(errno.EOPNOTSUPP, "hard links unavailable")
+        with patch.object(os, "link", side_effect=no_links), patch.dict(
+            download.__globals__, fetch=lambda *args: TestDownload(b"hello")
+        ):
+            copied = Path(download("https://example.test/a.pdf", d, m, "a.pdf"))
+        assert copied.name == f"a ({m[:8]}-3).pdf" and copied.read_bytes() == b"hello"
+        assert set(Path(d).iterdir()) == {original, collision, saved, copied}
+
+        def interrupted_copy(source, destination):
+            destination.write(source.read(2))
+            raise OSError("interrupted copy")
+
+        with patch.object(os, "link", side_effect=no_links), patch.object(
+            shutil, "copyfileobj", side_effect=interrupted_copy
+        ), patch.dict(download.__globals__, fetch=lambda *args: TestDownload(b"hello")):
+            try:
+                download("https://example.test/a.pdf", d, m, "a.pdf")
+            except OSError as error:
+                assert str(error) == "interrupted copy"
+            else:
+                raise AssertionError("a failed copy should report its error")
+        assert set(Path(d).iterdir()) == {original, collision, saved, copied}
+
+    initial_read = Barrier(2, timeout=5)
+
+    class ConcurrentDownload(TestDownload):
+        def read(self, n=-1):
+            if self.tell() == 0:
+                initial_read.wait()
+            return super().read(n)
+
+    with tempfile.TemporaryDirectory() as d:
+        with patch.dict(download.__globals__, fetch=lambda *args: ConcurrentDownload(b"hello")):
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                results = pool.map(lambda _: download("https://example.test/a.pdf", d, m, "a.pdf"), range(2))
+                paths = {Path(path) for path in results}
+        assert {file.name for file in paths} == {"a.pdf", f"a ({m[:8]}).pdf"}
+        assert all(file.read_bytes() == b"hello" for file in paths)
+        assert set(Path(d).iterdir()) == paths
     t0 = time.time()
     parse_libgen(row.replace("A Book", ";" * 30000))
     assert time.time() - t0 < 1, "title regex backtracking"
