@@ -9,6 +9,17 @@ permissions:
   contents: read
 
 jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          version: "0.13.13"
+      - run: uvx ruff@0.17.6 check
+      - run: uv format --check --version 0.17.6 --preview-features format-command
+      - run: uv check --script folio --ty-version 1.2.0 --preview-features check-command
+
   selftest:
     strategy:
       fail-fast: false
