@@ -37,14 +37,25 @@ Env:
   AA_KEY        Anna's Archive member secret key
   AA_DOMAIN     default annas-archive.gl;  LG_DOMAIN  default libgen.li
 """
+
 import argparse, errno, functools, hashlib, html, json, os, re, shlex, shutil, subprocess, sys, textwrap, unicodedata
 from itertools import count
 import urllib.error, urllib.parse, urllib.request
 
 AA = "https://" + os.environ.get("AA_DOMAIN", "annas-archive.gl")
 # ponytail: mirrors from a 2026-09 probe, all serving the same data; LG_DOMAIN goes first.
-MIRRORS = list(dict.fromkeys([os.environ.get("LG_DOMAIN", "libgen.li"),
-                              "libgen.li", "libgen.bz", "libgen.gl", "libgen.vg", "libgen.la"]))
+MIRRORS = list(
+    dict.fromkeys(
+        [
+            os.environ.get("LG_DOMAIN", "libgen.li"),
+            "libgen.li",
+            "libgen.bz",
+            "libgen.gl",
+            "libgen.vg",
+            "libgen.la",
+        ]
+    )
+)
 LG = "https://" + MIRRORS[0]  # the last mirror that answered
 # ponytail: a mirror that hangs costs this much; raise it if healthy searches start timing out.
 LG_TIMEOUT = 15
@@ -53,12 +64,17 @@ UA = {"User-Agent": "Mozilla/5.0"}
 # Publishers get an honest name: Zenodo and eLife turn away a bare "Mozilla/5.0" but serve this.
 OA_UA = {"User-Agent": "folio (+https://github.com/jonaprieto/folio)"}
 COLOR = sys.stdout.isatty() and not os.environ.get("NO_COLOR")
-EXT_COLOR = dict(pdf="44", epub="42", mobi="43", azw3="43", djvu="45", fb2="46")  # bg; red stays for errors
+EXT_COLOR = dict(
+    pdf="44", epub="42", mobi="43", azw3="43", djvu="45", fb2="46"
+)  # bg; red stays for errors
 DOI = re.compile(r"10\.\d{4,9}/\S+")
 # arXiv:1706.03762, arxiv.org/abs/... or /pdf/..., old ids like hep-th/9901001; a bare new-style id too
-ARXIV = re.compile(r"(?:(?:https?://)?(?:www\.)?arxiv\.org/(?:abs|pdf)/|arxiv:\s*)"
-                   r"([a-z-]+(?:\.[a-z]{2})?/\d{7}(?:v\d+)?|\d{4}\.\d{4,5}(?:v\d+)?)(?:\.pdf)?"
-                   r"|(\d{4}\.\d{4,5}(?:v\d+)?)", re.I)
+ARXIV = re.compile(
+    r"(?:(?:https?://)?(?:www\.)?arxiv\.org/(?:abs|pdf)/|arxiv:\s*)"
+    r"([a-z-]+(?:\.[a-z]{2})?/\d{7}(?:v\d+)?|\d{4}\.\d{4,5}(?:v\d+)?)(?:\.pdf)?"
+    r"|(\d{4}\.\d{4,5}(?:v\d+)?)",
+    re.I,
+)
 OUTDIR = os.path.expanduser(os.environ.get("FOLIO_DIR", "~/Downloads"))
 NAME = os.environ.get("FOLIO_NAME", "[year]-[author]-[title]")
 
@@ -69,17 +85,28 @@ def c(s, code):
 
 def err(s, code="2"):
     print(c(s, code) if sys.stderr.isatty() else s, file=sys.stderr)
+
+
 # ponytail: hardcoded from a 2026-09 probe; reorder when gateways die.
-GOOD_GATEWAYS = ["ipfs.orbitor.dev", "snapshot.4everland.link", "ipfs.raribleuserdata.com",
-                 "ipfs.filebase.io", "magic.decentralized-content.com"]
+GOOD_GATEWAYS = [
+    "ipfs.orbitor.dev",
+    "snapshot.4everland.link",
+    "ipfs.raribleuserdata.com",
+    "ipfs.filebase.io",
+    "magic.decentralized-content.com",
+]
 
 
 def fetch(url, timeout=30, headers=UA):
-    return urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=timeout)
+    return urllib.request.urlopen(
+        urllib.request.Request(url, headers=headers), timeout=timeout
+    )
 
 
 def text(url, timeout=30):
-    return fetch(url, timeout).read(8 << 20).decode("utf-8", "replace")  # cap: pages are ~100 KB
+    return (
+        fetch(url, timeout).read(8 << 20).decode("utf-8", "replace")
+    )  # cap: pages are ~100 KB
 
 
 @functools.lru_cache(None)
@@ -87,11 +114,24 @@ def slum():
     """{domain: status} for LibGen from open-slum.org, or {} when it does not answer."""
     # ponytail: scrapes FlatMonitor's HTML (it has no JSON); a redesign there turns this into {}.
     try:
-        card = text(SLUM).split('site-card-title">libgen</a>', 1)[1].split('class="site-card"', 1)[0]
+        card = (
+            text(SLUM)
+            .split('site-card-title">libgen</a>', 1)[1]
+            .split('class="site-card"', 1)[0]
+        )
     except Exception:
         return {}
-    return dict(m.groups() for li in card.split("domain-item-dense")[1:]
-                if (m := re.search(r'href="https://([\w-]+(?:\.[\w-]+)+)".*?status-badge compact (\w+)', li, re.S)))
+    return dict(
+        m.groups()
+        for li in card.split("domain-item-dense")[1:]
+        if (
+            m := re.search(
+                r'href="https://([\w-]+(?:\.[\w-]+)+)".*?status-badge compact (\w+)',
+                li,
+                re.S,
+            )
+        )
+    )
 
 
 def mirrors():
@@ -99,8 +139,11 @@ def mirrors():
     reports up, so a LibGen move needs no folio release. Lazy: the monitor is asked only when reached."""
     known = [LG] + [u for u in ("https://" + d for d in MIRRORS) if u != LG]
     yield from known
-    yield from ("https://" + d for d, s in slum().items()
-                if "https://" + d not in known and s in ("up", "protected", "degraded"))
+    yield from (
+        "https://" + d
+        for d, s in slum().items()
+        if "https://" + d not in known and s in ("up", "protected", "degraded")
+    )
 
 
 def lg_text(path):
@@ -115,8 +158,10 @@ def lg_text(path):
         LG = m
         return page
     status = ", ".join(f"{d} {s}" for d, s in slum().items())
-    raise OSError(f"no LibGen mirror answered ({', '.join(MIRRORS)})"
-                  + (f"; {SLUM[8:-1]} reports {status}" if status else ""))
+    raise OSError(
+        f"no LibGen mirror answered ({', '.join(MIRRORS)})"
+        + (f"; {SLUM[8:-1]} reports {status}" if status else "")
+    )
 
 
 def safe(s):
@@ -125,7 +170,9 @@ def safe(s):
 
 
 def strip(s):
-    s = re.sub(r'\s[\w-]+="[^"]*"', "", s[:5000])  # attrs first: libgen tooltips contain "<br>"
+    s = re.sub(
+        r'\s[\w-]+="[^"]*"', "", s[:5000]
+    )  # attrs first: libgen tooltips contain "<br>"
     return safe(re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", " ", s))).strip())
 
 
@@ -156,7 +203,13 @@ def publish_download(temporary, outdir, name, digest):
     """Claim an unused filename when publishing a verified download."""
     stem, ext = os.path.splitext(name)
     use_links = True
-    unsupported = (errno.EPERM, errno.ENOSYS, errno.ENOTSUP, errno.EOPNOTSUPP, errno.EXDEV)
+    unsupported = (
+        errno.EPERM,
+        errno.ENOSYS,
+        errno.ENOTSUP,
+        errno.EOPNOTSUPP,
+        errno.EXDEV,
+    )
     for attempt in count():
         if attempt:
             suffix = digest[:8] if attempt == 1 else f"{digest[:8]}-{attempt}"
@@ -187,7 +240,10 @@ def publish_download(temporary, outdir, name, digest):
 def is_isbn(d):
     if len(d) == 13:
         return d[:3] in ("978", "979")
-    return sum((10 - i) * (10 if ch in "Xx" else int(ch)) for i, ch in enumerate(d)) % 11 == 0
+    return (
+        sum((10 - i) * (10 if ch in "Xx" else int(ch)) for i, ch in enumerate(d)) % 11
+        == 0
+    )
 
 
 def split_authors(a):
@@ -209,20 +265,46 @@ def parse_libgen(page):
         if len(cells) < 9 or not md5 or md5.group(1).lower() in {r["md5"] for r in out}:
             continue
         title = strip(re.sub(r'<span class="badge.*?</span>', "", cells[0], flags=re.S))
-        title = re.sub(r"[\s;,]{0,4}(?:ISBN[:\s]*)?\b(97[89]\d{10}|\d{9}[\dXx])\b",
-                       lambda m: "" if is_isbn(m.group(1)) else m.group(0), title)
-        title = re.sub(r"\s*DOI:\s*\S+|\s*ISBN:?\s*$", "", title).strip()  # ISBN/DOI noise
+        title = re.sub(
+            r"[\s;,]{0,4}(?:ISBN[:\s]*)?\b(97[89]\d{10}|\d{9}[\dXx])\b",
+            lambda m: "" if is_isbn(m.group(1)) else m.group(0),
+            title,
+        )
+        title = re.sub(
+            r"\s*DOI:\s*\S+|\s*ISBN:?\s*$", "", title
+        ).strip()  # ISBN/DOI noise
         title = title.split(" || ")[0].strip()
-        title = re.sub(r"^(.{6,}?)\s+\1\b", r"\1", title)  # series prefix repeats the title
-        author = re.sub(r"\s*\((?:author|auth\.|editor|ed\.)\)|\s*\[\.\.\.\]\s*;?", "", strip(cells[1]), flags=re.I)
-        out.append(dict(md5=md5.group(1).lower(), title=title[:200], author=author[:120],
-                        year=strip(cells[3]), lang=strip(cells[4])[:20], size=strip(cells[6]),
-                        ext=strip(cells[7])[:8], article='title="Journal article"' in row))
+        title = re.sub(
+            r"^(.{6,}?)\s+\1\b", r"\1", title
+        )  # series prefix repeats the title
+        author = re.sub(
+            r"\s*\((?:author|auth\.|editor|ed\.)\)|\s*\[\.\.\.\]\s*;?",
+            "",
+            strip(cells[1]),
+            flags=re.I,
+        )
+        out.append(
+            dict(
+                md5=md5.group(1).lower(),
+                title=title[:200],
+                author=author[:120],
+                year=strip(cells[3]),
+                lang=strip(cells[4])[:20],
+                size=strip(cells[6]),
+                ext=strip(cells[7])[:8],
+                article='title="Journal article"' in row,
+            )
+        )
     # same title+format+size is the same book uploaded twice: keep the first
     seen, uniq = set(), []
     for r in out:
-        k = (re.sub(r"\W+", "", r["title"].lower()), re.sub(r"\W+", "", r["author"].lower()),
-             r["year"][:4], r["ext"], r["size"])
+        k = (
+            re.sub(r"\W+", "", r["title"].lower()),
+            re.sub(r"\W+", "", r["author"].lower()),
+            r["year"][:4],
+            r["ext"],
+            r["size"],
+        )
         if k not in seen:
             seen.add(k)
             uniq.append(r)
@@ -243,7 +325,11 @@ def sources(md5, rec):
     key = os.environ.get("AA_KEY")
     if key:
         try:
-            r = json.load(fetch(f"{AA}/dyn/api/fast_download.json?md5={md5}&key={urllib.parse.quote(key)}"))
+            r = json.load(
+                fetch(
+                    f"{AA}/dyn/api/fast_download.json?md5={md5}&key={urllib.parse.quote(key)}"
+                )
+            )
             if str(r.get("download_url")).startswith("https://"):
                 yield "aa-fast", r["download_url"]
             else:
@@ -252,7 +338,10 @@ def sources(md5, rec):
             print(f"  aa-fast: {e}", file=sys.stderr)
     for m in mirrors():  # a mirror whose get.php fails falls through to the next
         try:
-            get = re.search(r'href="(get\.php\?md5=[^"]+)"', text(f"{m}/ads.php?md5={md5}", LG_TIMEOUT))
+            get = re.search(
+                r'href="(get\.php\?md5=[^"]+)"',
+                text(f"{m}/ads.php?md5={md5}", LG_TIMEOUT),
+            )
         except Exception as e:
             err(f"  {m[8:]}: {e}", "33")
             continue
@@ -278,7 +367,10 @@ def download(url, outdir, md5, name):
     tmp = os.path.join(outdir, f".folio-{os.urandom(8).hex()}.part")
     try:
         with fetch(url, 60, UA if md5 else OA_UA) as r, open(tmp, "xb") as f:
-            cd = re.search(r"filename\*?=(?:UTF-8'')?\"?([^\";]+)", r.headers.get("Content-Disposition", ""))
+            cd = re.search(
+                r"filename\*?=(?:UTF-8'')?\"?([^\";]+)",
+                r.headers.get("Content-Disposition", ""),
+            )
             size, done = int(r.headers.get("Content-Length") or 0), 0
             while chunk := r.read(1 << 16):
                 head = head or chunk[:1024]
@@ -295,7 +387,11 @@ def download(url, outdir, md5, name):
         digest = h.hexdigest()
         if digest != md5 if md5 else b"%PDF" not in head:
             return None
-        name = name or (urllib.parse.unquote(cd.group(1)) if cd else digest + (".bin" if md5 else ".pdf"))
+        name = name or (
+            urllib.parse.unquote(cd.group(1))
+            if cd
+            else digest + (".bin" if md5 else ".pdf")
+        )
         return publish_download(tmp, outdir, safe_name(name, digest), digest)
     finally:
         try:
@@ -309,7 +405,7 @@ def normalize_query(query):
     candidate = re.sub(r"^doi:\s*", "", query.strip(), flags=re.I)
     resolver = re.match(r"^(?:https?://|//)?(?:dx\.)?doi\.org/", candidate, re.I)
     if resolver:
-        candidate = candidate[resolver.end():].split("?", 1)[0].split("#", 1)[0]
+        candidate = candidate[resolver.end() :].split("?", 1)[0].split("#", 1)[0]
     candidate = urllib.parse.unquote(candidate)
     return candidate if DOI.fullmatch(candidate) else query
 
@@ -341,28 +437,62 @@ def open_access(query):
         meta = {}
         for tag in re.findall(r"<meta\b[^>]*>", body, re.I):
             k = re.search(r"""\bname=["']?(citation_\w+)""", tag, re.I)
-            v = re.search(r"""\bcontent=(?:"([^"]*)"|'([^']*)'|([^\s>]+))""", tag, re.I)  # ACL leaves quotes off
+            v = re.search(
+                r"""\bcontent=(?:"([^"]*)"|'([^']*)'|([^\s>]+))""", tag, re.I
+            )  # ACL leaves quotes off
             if k and v:
-                meta.setdefault(k.group(1).lower(), []).append(safe(html.unescape(next(filter(None, v.groups()), ""))).strip())
-        for tag in re.findall(r"<link\b[^>]*>", body, re.I):  # Zenodo's way: <link rel="item" type="application/pdf">
+                meta.setdefault(k.group(1).lower(), []).append(
+                    safe(html.unescape(next(filter(None, v.groups()), ""))).strip()
+                )
+        for tag in re.findall(
+            r"<link\b[^>]*>", body, re.I
+        ):  # Zenodo's way: <link rel="item" type="application/pdf">
             href = re.search(r"""\bhref=["']([^"']+)""", tag, re.I)
-            if href and re.search(r"""\brel=["']?(?:item|alternate)\b""", tag, re.I) and "application/pdf" in tag.lower():
-                meta.setdefault("citation_pdf_url", []).append(html.unescape(href.group(1)))
-        url = base if direct else urllib.parse.urljoin(base, (meta.get("citation_pdf_url") or [""])[0])
-        if not (direct or meta.get("citation_pdf_url")) or not re.match(r"https?://", url, re.I):
+            if (
+                href
+                and re.search(r"""\brel=["']?(?:item|alternate)\b""", tag, re.I)
+                and "application/pdf" in tag.lower()
+            ):
+                meta.setdefault("citation_pdf_url", []).append(
+                    html.unescape(href.group(1))
+                )
+        url = (
+            base
+            if direct
+            else urllib.parse.urljoin(base, (meta.get("citation_pdf_url") or [""])[0])
+        )
+        if not (direct or meta.get("citation_pdf_url")) or not re.match(
+            r"https?://", url, re.I
+        ):
             return None
         with fetch(url, 15, OA_UA) as r:
             if b"%PDF" not in r.read(1024):
                 return None
             size = int(r.headers.get("Content-Length") or 0)
     except Exception as e:
-        return err(f"  no open-access PDF from {urllib.parse.urlsplit(page).netloc}: {e}")
-    date = " ".join(meta.get(k, [""])[0] for k in ("citation_date", "citation_publication_date", "citation_online_date"))
-    title = (meta.get("citation_title") or [urllib.parse.unquote(os.path.basename(urllib.parse.urlsplit(url).path))])[0]
-    return dict(md5="", title=title[:200], author="; ".join(a[:60] for a in meta.get("citation_author", [])[:10]),
-                year=(re.search(r"\d{4}", date) or [""])[0], lang="",
-                size=f"{size >> 20} MB" if size >> 20 else f"{size >> 10} kB" if size else "",
-                ext="pdf", article=True, url=url, page=page)
+        return err(
+            f"  no open-access PDF from {urllib.parse.urlsplit(page).netloc}: {e}"
+        )
+    date = " ".join(
+        meta.get(k, [""])[0]
+        for k in ("citation_date", "citation_publication_date", "citation_online_date")
+    )
+    title = (
+        meta.get("citation_title")
+        or [urllib.parse.unquote(os.path.basename(urllib.parse.urlsplit(url).path))]
+    )[0]
+    return dict(
+        md5="",
+        title=title[:200],
+        author="; ".join(a[:60] for a in meta.get("citation_author", [])[:10]),
+        year=(re.search(r"\d{4}", date) or [""])[0],
+        lang="",
+        size=f"{size >> 20} MB" if size >> 20 else f"{size >> 10} kB" if size else "",
+        ext="pdf",
+        article=True,
+        url=url,
+        page=page,
+    )
 
 
 def search(args, page=1):
@@ -370,12 +500,14 @@ def search(args, page=1):
 
     A DOI, arXiv id or link also gets its open-access PDF, as the first row of page 1.
     """
-    query = normalize_query(' '.join(args))
+    query = normalize_query(" ".join(args))
     oa = [r for r in [open_access(query)] if r] if page == 1 else []
     if oa_landing(query) and not DOI.fullmatch(query):
         return oa, False  # an arXiv id or a link: nothing LibGen can match
     try:
-        html_ = lg_text(f"/index.php?req={urllib.parse.quote_plus(query)}&res=100&page={page}")
+        html_ = lg_text(
+            f"/index.php?req={urllib.parse.quote_plus(query)}&res=100&page={page}"
+        )
     except OSError:
         if not oa:
             raise
@@ -389,15 +521,21 @@ def wanted(r, o):
     y = (re.search(r"\d{4}", r["year"]) or [""])[0]
     lo, dash, hi = (o.year or "").partition("-")
     hi = hi or ("9999" if dash else lo)
-    return ((not o.ext or r["ext"].lower() in o.ext.lower().split(","))
-            and (not o.lang or o.lang.lower() in r["lang"].lower())
-            and (not o.year or bool(y) and (lo or "0000") <= y <= hi)
-            and not (o.articles and not r["article"]) and not (o.books and r["article"]))
+    return (
+        (not o.ext or r["ext"].lower() in o.ext.lower().split(","))
+        and (not o.lang or o.lang.lower() in r["lang"].lower())
+        and (not o.year or bool(y) and (lo or "0000") <= y <= hi)
+        and not (o.articles and not r["article"])
+        and not (o.books and r["article"])
+    )
 
 
 def cmd_search(args):
-    ap = argparse.ArgumentParser(prog="folio search", description="Search LibGen by title, author, ISBN or DOI (bare or URL); one result per line, or JSON. "
-                                 "A DOI, arXiv id or link also lists its open-access PDF first: pass that row's link to folio get.")
+    ap = argparse.ArgumentParser(
+        prog="folio search",
+        description="Search LibGen by title, author, ISBN or DOI (bare or URL); one result per line, or JSON. "
+        "A DOI, arXiv id or link also lists its open-access PDF first: pass that row's link to folio get.",
+    )
     ap.add_argument("query", nargs="+")
     ap.add_argument("-n", type=int, default=20, help="max results (default 20)")
     ap.add_argument("--ext", help="formats, comma-separated: pdf,epub")
@@ -410,7 +548,9 @@ def cmd_search(args):
     o = ap.parse_args(args)
     found, seen = [], set()
     try:
-        for page in range(1, 6):  # ponytail: 5 pages (500 rows) is plenty to fill -n after filtering
+        for page in range(
+            1, 6
+        ):  # ponytail: 5 pages (500 rows) is plenty to fill -n after filtering
             rows, more = search(o.query, page)
             found += [r for r in rows if r["md5"] not in seen and wanted(r, o)]
             seen |= {r["md5"] for r in rows}
@@ -418,13 +558,15 @@ def cmd_search(args):
                 break
     except Exception as e:
         sys.exit(f"search failed: {e}")
-    found = found[:o.n]
+    found = found[: o.n]
     if o.json:
         print(json.dumps(found, ensure_ascii=False, indent=1))
     else:
         for r in found:
             kind = "article" if r["article"] else "book"
-            print(f"{r['md5'] or r['page']}  {r['ext']:5} {r['size']:>8}  {r['year'][:4]:4}  {kind:7}  {r['title']} / {r['author']}")
+            print(
+                f"{r['md5'] or r['page']}  {r['ext']:5} {r['size']:>8}  {r['year'][:4]:4}  {kind:7}  {r['title']} / {r['author']}"
+            )
     if not found:
         err("no results")
         sys.exit(1)
@@ -442,7 +584,12 @@ def cmd_info(args):
     fu, add = rec["file_unified_data"], rec["additional"]
     print("  " + c(safe(fu.get("title_best")), "1"))
     print(label("author") + c(safe(fu.get("author_best")), "36"))
-    print(label("file") + safe(f"{fu.get('extension_best')}, {int(fu.get('filesize_best') or 0) >> 20} MB, {fu.get('year_best')}"))
+    print(
+        label("file")
+        + safe(
+            f"{fu.get('extension_best')}, {int(fu.get('filesize_best') or 0) >> 20} MB, {fu.get('year_best')}"
+        )
+    )
     print(label("name") + safe(urllib.parse.unquote(add.get("filename") or "")))
     for t in add.get("torrent_paths") or []:
         print(label("torrent") + safe(f"{t['torrent_path']} ({t['file_level1']})"))
@@ -466,8 +613,11 @@ def surname(author):
 
 def nice_name(title, author, year, ext):
     """papershelf Reference preset: [year]-[author:surname]-[title:truncate40], lowercase slugs."""
-    fields = dict(author=slug(surname(author or ""), 30), year=(re.search(r"\d{4}", year or "") or [""])[0],
-                  title=slug(title or "", 40))
+    fields = dict(
+        author=slug(surname(author or ""), 30),
+        year=(re.search(r"\d{4}", year or "") or [""])[0],
+        title=slug(title or "", 40),
+    )
     name = re.sub(r"\[(\w+)\]", lambda m: fields.get(m.group(1), ""), NAME)
     name = re.sub(r"-{2,}", "-", name).strip("-")
     return f"{name}.{ext}" if name and ext else None
@@ -476,8 +626,11 @@ def nice_name(title, author, year, ext):
 def open_file(path):
     if os.environ.get("FOLIO_OPEN", "1") != "0":
         try:
-            subprocess.run(["open" if sys.platform == "darwin" else "xdg-open", path],
-                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            subprocess.run(
+                ["open" if sys.platform == "darwin" else "xdg-open", path],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
         except OSError:
             pass
 
@@ -501,9 +654,21 @@ def get_file(md5, outdir=OUTDIR, name=None):
         rec = None  # AA down or blocked: LibGen may still have it
     if rec and not name:
         fu = rec["file_unified_data"]
-        name = None if NAME == "original" else nice_name(
-            fu.get("title_best"), fu.get("author_best"), fu.get("year_best"), fu.get("extension_best"))
-        name = name or urllib.parse.unquote(rec["additional"].get("filename") or "") or None
+        name = (
+            None
+            if NAME == "original"
+            else nice_name(
+                fu.get("title_best"),
+                fu.get("author_best"),
+                fu.get("year_best"),
+                fu.get("extension_best"),
+            )
+        )
+        name = (
+            name
+            or urllib.parse.unquote(rec["additional"].get("filename") or "")
+            or None
+        )
     elif not name and NAME != "original" and (meta := lg_meta(md5)):
         name = nice_name(*meta)  # no AA membership: LibGen knows the title too
     for label, url in sources(md5, rec):
@@ -519,7 +684,11 @@ def get_file(md5, outdir=OUTDIR, name=None):
 
 def get_oa(r, outdir=OUTDIR):
     """Download an open-access row from open_access()."""
-    name = None if NAME == "original" else nice_name(r["title"], r["author"], r["year"], "pdf")
+    name = (
+        None
+        if NAME == "original"
+        else nice_name(r["title"], r["author"], r["year"], "pdf")
+    )
     err(f"  trying {urllib.parse.urlsplit(r['url']).netloc} ...")
     try:
         if path := download(r["url"], outdir, None, name):
@@ -530,9 +699,19 @@ def get_oa(r, outdir=OUTDIR):
 
 
 def cmd_get(args):
-    ap = argparse.ArgumentParser(prog="folio get", description="Download files by md5, or open-access papers by DOI, arXiv id or link; prints each saved path.")
-    ap.add_argument("md5", nargs="+", metavar="id", help="md5 from search, or a DOI, arXiv id or link to an open-access paper")
-    ap.add_argument("-o", metavar="DIR", default=OUTDIR, help=f"download folder (default {OUTDIR})")
+    ap = argparse.ArgumentParser(
+        prog="folio get",
+        description="Download files by md5, or open-access papers by DOI, arXiv id or link; prints each saved path.",
+    )
+    ap.add_argument(
+        "md5",
+        nargs="+",
+        metavar="id",
+        help="md5 from search, or a DOI, arXiv id or link to an open-access paper",
+    )
+    ap.add_argument(
+        "-o", metavar="DIR", default=OUTDIR, help=f"download folder (default {OUTDIR})"
+    )
     o = ap.parse_args(args)
     is_md5 = lambda m: re.fullmatch(r"[0-9a-fA-F]{32}", m)
     bad = [m for m in o.md5 if not is_md5(m) and not oa_landing(m)]
@@ -547,7 +726,10 @@ def cmd_get(args):
         elif r := open_access(m):
             path = get_oa(r, o.o)
         else:
-            path = err(f"  no open-access PDF for {m}; `folio search` looks for it in LibGen", "33")
+            path = err(
+                f"  no open-access PDF for {m}; `folio search` looks for it in LibGen",
+                "33",
+            )
         if path:
             print(path)
         failed += not path
@@ -558,25 +740,46 @@ def cmd_torrent(args):
     md5 = args[0].lower()
     rec = record(md5)
     if not rec:
-        sys.exit("AA record is members-only for this md5, so the torrent location is unknown")
+        sys.exit(
+            "AA record is members-only for this md5, so the torrent location is unknown"
+        )
     paths = rec["additional"].get("torrent_paths") or []
     if not paths:
         sys.exit("no torrent for this file")
     # ponytail: 20MB list fetched each call; cache it if this gets used a lot.
-    by_url = {t["url"].split("/torrents/", 1)[-1]: t for t in json.load(fetch(f"{AA}/dyn/torrents.json", 120))}
+    by_url = {
+        t["url"].split("/torrents/", 1)[-1]: t
+        for t in json.load(fetch(f"{AA}/dyn/torrents.json", 120))
+    }
     for p in paths:
         t = by_url.get(p["torrent_path"])
-        print(safe(f"{p['torrent_path']}  file: {p['file_level1']} {p['file_level2']}").rstrip())
+        print(
+            safe(
+                f"{p['torrent_path']}  file: {p['file_level1']} {p['file_level2']}"
+            ).rstrip()
+        )
         if t:
-            print(safe(f"  seeders {t['seeders']}  size {t['data_size']}  {t['magnet_link']}"))
-            print(safe(f"  aria2c --select-file=<index of {p['file_level1']}> {shlex.quote(t['url'])}  (aria2c -S lists indexes)"))
+            print(
+                safe(
+                    f"  seeders {t['seeders']}  size {t['data_size']}  {t['magnet_link']}"
+                )
+            )
+            print(
+                safe(
+                    f"  aria2c --select-file=<index of {p['file_level1']}> {shlex.quote(t['url'])}  (aria2c -S lists indexes)"
+                )
+            )
 
 
 def card(i, r, width):
     """Result as a few lines: wrapped title, author, format/size/year."""
     w = max(30, min(width, 100)) - 6
-    title = textwrap.wrap(r["title"] or "(untitled)", w, max_lines=2, placeholder=" ...")
-    lines = [c(f"{i:>4}", "1;36") + "  " + c(title[0], "1")] + ["      " + c(t, "1") for t in title[1:]]
+    title = textwrap.wrap(
+        r["title"] or "(untitled)", w, max_lines=2, placeholder=" ..."
+    )
+    lines = [c(f"{i:>4}", "1;36") + "  " + c(title[0], "1")] + [
+        "      " + c(t, "1") for t in title[1:]
+    ]
     authors = split_authors(r["author"])
     if authors:
         who = ", ".join(authors[:2]) + (" et al." if len(authors) > 2 else "")
@@ -584,7 +787,13 @@ def card(i, r, width):
     ext = c(f" {r['ext'].upper() or '?'} ", "30;" + EXT_COLOR.get(r["ext"], "47"))
     lang = r.get("lang", "") if r.get("lang", "") not in ("", "English") else ""
     meta = "  ".join(x for x in (r["size"], r["year"][:4] or "year ?", lang) if x)
-    kind = c("  open access", "32") if r.get("url") else c("  article", "33") if r["article"] else ""
+    kind = (
+        c("  open access", "32")
+        if r.get("url")
+        else c("  article", "33")
+        if r["article"]
+        else ""
+    )
     lines.append(f"      {ext}  {c(meta, '90')}{kind}")
     return "\n".join(lines)
 
@@ -615,10 +824,25 @@ def classify(line, n):
         return "help", None
     if re.fullmatch(r"[it]\s*\d{1,6}", low):
         i = int(low[1:])
-        return ("info" if low[0] == "i" else "torrent", i) if 1 <= i <= n else ("bad", f"no result {i}")
-    if re.fullmatch(r"[\d,\s-]+", low) and not re.search(r"\d{7}", low):  # digits/ranges download
+        return (
+            ("info" if low[0] == "i" else "torrent", i)
+            if 1 <= i <= n
+            else ("bad", f"no result {i}")
+        )
+    if re.fullmatch(r"[\d,\s-]+", low) and not re.search(
+        r"\d{7}", low
+    ):  # digits/ranges download
         picks = parse_picks(low, n)
-        return ("get", picks) if picks else ("bad", f"pick 1-{n}, or /{cmd} to search for it" if n else f"/{cmd} to search for it")
+        return (
+            ("get", picks)
+            if picks
+            else (
+                "bad",
+                f"pick 1-{n}, or /{cmd} to search for it"
+                if n
+                else f"/{cmd} to search for it",
+            )
+        )
     if cmd.startswith("/") and not cmd.startswith("//"):
         cmd = cmd[1:].strip()
     return ("search", cmd) if cmd else ("bad", "empty search")
@@ -629,20 +853,44 @@ def interactive(query):
         sys.exit(f"no such directory: {OUTDIR} (set FOLIO_DIR)")
     width = shutil.get_terminal_size().columns
     rows, shown, words, page, exhausted = [], 0, [], 1, True
-    keys = [("2", "download"), ("1,3-5", "several"), ("i2", "info"), ("t2", "torrent"),
-            ("m", "more"), ("any text", "new search"), ("q", "quit")]
+    keys = [
+        ("2", "download"),
+        ("1,3-5", "several"),
+        ("i2", "info"),
+        ("t2", "torrent"),
+        ("m", "more"),
+        ("any text", "new search"),
+        ("q", "quit"),
+    ]
 
     def footer():
-        left = (f"{shown} of {len(rows)}{'' if exhausted else '+'} shown") if rows else "no results"
-        print("\n  " + c(left, "90") + "   " + "  ".join(f"{c(k, '1;36')} {v}" for k, v in keys))
+        left = (
+            (f"{shown} of {len(rows)}{'' if exhausted else '+'} shown")
+            if rows
+            else "no results"
+        )
+        print(
+            "\n  "
+            + c(left, "90")
+            + "   "
+            + "  ".join(f"{c(k, '1;36')} {v}" for k, v in keys)
+        )
         print("  " + c(f"saves to {OUTDIR}", "90"))
 
     def show_more():
         nonlocal shown
-        kind = lambda r: "open access" if r.get("url") else "journal articles" if r["article"] else "books"
+        kind = lambda r: (
+            "open access"
+            if r.get("url")
+            else "journal articles"
+            if r["article"]
+            else "books"
+        )
         for i in range(shown, min(shown + PAGE, len(rows))):
             if kind(rows[i]) != (kind(rows[i - 1]) if i else "books"):
-                print(c("\n  " + "\u2500" * 8 + f" {kind(rows[i])} " + "\u2500" * 8, "90"))
+                print(
+                    c("\n  " + "\u2500" * 8 + f" {kind(rows[i])} " + "\u2500" * 8, "90")
+                )
             print("\n" + card(i + 1, rows[i], width))
         shown = min(shown + PAGE, len(rows))
         footer()
@@ -710,8 +958,23 @@ def interactive(query):
                         continue
                     if action == "info" and not record(r["md5"]):
                         print("  " + c(r["title"], "1") + "\n  " + c(r["author"], "36"))
-                        print(c("  " + "  ".join(x for x in (r["ext"], r["size"], r["year"], r["lang"]) if x), "90"))
-                        print(c(f"  md5 {r['md5']}  (no Anna's Archive metadata without membership)", "90"))
+                        print(
+                            c(
+                                "  "
+                                + "  ".join(
+                                    x
+                                    for x in (r["ext"], r["size"], r["year"], r["lang"])
+                                    if x
+                                ),
+                                "90",
+                            )
+                        )
+                        print(
+                            c(
+                                f"  md5 {r['md5']}  (no Anna's Archive metadata without membership)",
+                                "90",
+                            )
+                        )
                         print(f"  {LG}/ads.php?md5={r['md5']}")
                         continue
                     (cmd_info if action == "info" else cmd_torrent)([r["md5"]])
@@ -722,15 +985,27 @@ def interactive(query):
             elif action == "get":
                 for i in arg:
                     r = rows[i - 1]
-                    print(c(f"  [{i}] ", "1;36") + textwrap.shorten(r["title"], 60, placeholder=" ...") +
-                          c(f"  {r['ext']}, {r['size']}", "2"))
+                    print(
+                        c(f"  [{i}] ", "1;36")
+                        + textwrap.shorten(r["title"], 60, placeholder=" ...")
+                        + c(f"  {r['ext']}, {r['size']}", "2")
+                    )
                     try:
-                        name = None if NAME == "original" else nice_name(r["title"], r["author"], r["year"], r["ext"])
-                        path = get_oa(r) if r.get("url") else get_file(r["md5"], name=name)
+                        name = (
+                            None
+                            if NAME == "original"
+                            else nice_name(r["title"], r["author"], r["year"], r["ext"])
+                        )
+                        path = (
+                            get_oa(r) if r.get("url") else get_file(r["md5"], name=name)
+                        )
                     except Exception as e:
                         path = err(f"  failed: {e}", "31")
                     if path:
-                        print(c("  saved ", "1;32") + path.replace(os.path.expanduser("~"), "~", 1))
+                        print(
+                            c("  saved ", "1;32")
+                            + path.replace(os.path.expanduser("~"), "~", 1)
+                        )
                         open_file(path)
         except KeyboardInterrupt:
             print()
@@ -740,50 +1015,119 @@ def interactive(query):
 def selftest():
     assert parse_picks("1,3-5", 4) == [1, 3, 4], parse_picks("1,3-5", 4)
     assert parse_picks("x", 4) == [] and parse_picks("2 2", 4) == [2]
-    assert classify("natural language processing", 5) == ("search", "natural language processing")
+    assert classify("natural language processing", 5) == (
+        "search",
+        "natural language processing",
+    )
     assert classify("3 body problem", 5) == ("search", "3 body problem")
-    assert classify("1984", 5) == ("bad", "pick 1-5, or /1984 to search for it") and classify("/1984", 5) == ("search", "1984")
-    assert classify(" 2 ", 5) == ("get", [2]) and classify("1,3-4", 5) == ("get", [1, 3, 4])
+    assert classify("1984", 5) == (
+        "bad",
+        "pick 1-5, or /1984 to search for it",
+    ) and classify("/1984", 5) == ("search", "1984")
+    assert classify(" 2 ", 5) == ("get", [2]) and classify("1,3-4", 5) == (
+        "get",
+        [1, 3, 4],
+    )
     assert classify("i2", 5) == ("info", 2) and classify("t9", 5)[0] == "bad"
     assert classify("Q", 5)[0] == "quit" and classify("", 5)[0] == "more"
-    long = dict(ext="pdf", size="4 MB", year="2008", title="word " * 60, author="A; B; C", article=True)
+    long = dict(
+        ext="pdf",
+        size="4 MB",
+        year="2008",
+        title="word " * 60,
+        author="A; B; C",
+        article=True,
+    )
     lines = card(1, long, 80).split("\n")
     assert all(len(re.sub(r"\033\[[\d;]*m", "", l)) <= 80 for l in lines), lines
-    assert len(lines) == 4 and "article" in lines[-1] and lines[2].strip() == "A, B et al.", lines
-    row = ('<table id="tablelibgen"><tr><td><a title="x<br>" href="edition.php?id=1">A Book</a> '
-           '<span class="badge badge-secondary">b 1</span></td><td>Ann</td><td></td><td>2008</td>'
-           '<td>English</td><td>9</td><td>4 MB</td><td>pdf</td>'
-           '<td><a href="/ads.php?md5=8336332BF5877E3ADBFB60AC70720CD5">L</a></td></tr></table>')
+    assert (
+        len(lines) == 4 and "article" in lines[-1] and lines[2].strip() == "A, B et al."
+    ), lines
+    row = (
+        '<table id="tablelibgen"><tr><td><a title="x<br>" href="edition.php?id=1">A Book</a> '
+        '<span class="badge badge-secondary">b 1</span></td><td>Ann</td><td></td><td>2008</td>'
+        "<td>English</td><td>9</td><td>4 MB</td><td>pdf</td>"
+        '<td><a href="/ads.php?md5=8336332BF5877E3ADBFB60AC70720CD5">L</a></td></tr></table>'
+    )
     [r] = parse_libgen(row)
-    assert r == dict(md5="8336332bf5877e3adbfb60ac70720cd5", title="A Book", author="Ann",
-                     year="2008", lang="English", size="4 MB", ext="pdf", article=False), r
+    assert r == dict(
+        md5="8336332bf5877e3adbfb60ac70720cd5",
+        title="A Book",
+        author="Ann",
+        year="2008",
+        lang="English",
+        size="4 MB",
+        ext="pdf",
+        article=False,
+    ), r
     from unittest.mock import patch
+
     doi = "10.1007/978-3-540-75183-0_13"
-    variants = [doi, "doi:" + doi, "DOI: " + doi, "doi.org/" + doi,
-                "https://doi.org/" + doi, "http://doi.org/" + doi,
-                "dx.doi.org/" + doi, "https://dx.doi.org/" + doi,
-                "//doi.org/" + doi, "HTTPS://DOI.ORG/" + doi,
-                "https://doi.org/" + doi.replace("/", "%2F") + "?source=test#page=2"]
-    with patch.dict(search.__globals__, lg_text=lambda path: requests.append(path) or row):
+    variants = [
+        doi,
+        "doi:" + doi,
+        "DOI: " + doi,
+        "doi.org/" + doi,
+        "https://doi.org/" + doi,
+        "http://doi.org/" + doi,
+        "dx.doi.org/" + doi,
+        "https://dx.doi.org/" + doi,
+        "//doi.org/" + doi,
+        "HTTPS://DOI.ORG/" + doi,
+        "https://doi.org/" + doi.replace("/", "%2F") + "?source=test#page=2",
+    ]
+    with patch.dict(
+        search.__globals__, lg_text=lambda path: requests.append(path) or row
+    ):
         for query in variants:
             requests = []
             assert normalize_query(" " + query + " ") == doi, query
             assert classify(query, 5) == ("search", query), query
             assert search(query.split(), 2) == ([r], False), query
-            assert requests == [f"/index.php?req={urllib.parse.quote_plus(doi)}&res=100&page=2"], requests
-    for query in ("deep learning", "9780262046305", "10.123/no", "10.1234/", "10.1234/two words",
-                  "https://example.org/" + doi, "doi.org/not-a-doi", "100% organic"):
+            assert requests == [
+                f"/index.php?req={urllib.parse.quote_plus(doi)}&res=100&page=2"
+            ], requests
+    for query in (
+        "deep learning",
+        "9780262046305",
+        "10.123/no",
+        "10.1234/",
+        "10.1234/two words",
+        "https://example.org/" + doi,
+        "doi.org/not-a-doi",
+        "100% organic",
+    ):
         assert normalize_query(query) == query, query
     assert normalize_query("10.1234/a(b);c:1") == "10.1234/a(b);c:1"
     abs_ = "https://arxiv.org/abs/"
-    for query in ("1706.03762", "arXiv:1706.03762", "arxiv: 1706.03762", "arxiv.org/abs/1706.03762",
-                  "https://arxiv.org/pdf/1706.03762", "https://www.arxiv.org/pdf/1706.03762.pdf"):
+    for query in (
+        "1706.03762",
+        "arXiv:1706.03762",
+        "arxiv: 1706.03762",
+        "arxiv.org/abs/1706.03762",
+        "https://arxiv.org/pdf/1706.03762",
+        "https://www.arxiv.org/pdf/1706.03762.pdf",
+    ):
         assert oa_landing(query) == abs_ + "1706.03762", query
     assert oa_landing("arXiv:1706.03762v7") == abs_ + "1706.03762v7"
-    assert oa_landing("arXiv:hep-th/9901001") == abs_ + "hep-th/9901001" and oa_landing("math.GT/0309136") is None
-    assert oa_landing("https://doi.org/" + doi) == oa_landing(doi) == "https://doi.org/10.1007/978-3-540-75183-0_13"
+    assert (
+        oa_landing("arXiv:hep-th/9901001") == abs_ + "hep-th/9901001"
+        and oa_landing("math.GT/0309136") is None
+    )
+    assert (
+        oa_landing("https://doi.org/" + doi)
+        == oa_landing(doi)
+        == "https://doi.org/10.1007/978-3-540-75183-0_13"
+    )
     assert oa_landing("https://drops.dagstuhl.de/x") == "https://drops.dagstuhl.de/x"
-    for query in ("deep learning", "9780262046305", "1984", "file:///etc/passwd", "ftp://x/y.pdf", "see https://x.org"):
+    for query in (
+        "deep learning",
+        "9780262046305",
+        "1984",
+        "file:///etc/passwd",
+        "ftp://x/y.pdf",
+        "see https://x.org",
+    ):
         assert oa_landing(query) is None, query
     import email.message, io, tempfile
     from urllib.response import addinfourl
@@ -794,80 +1138,212 @@ def selftest():
             head = email.message.Message()
             head["Content-Type"], head["Content-Length"] = kind, str(len(body))
             return addinfourl(io.BytesIO(body), head, final)
+
         return patch.dict(search.__globals__, fetch=fake)
 
-    drops, pdf = "https://drops.dagstuhl.de/entities/document/10.4230/X.9", b"%PDF-1.5 " + b"x" * 3000
-    landing = (b'<meta name="citation_title" content="VeriFx: Correct &amp; Replicated\x1b" >'
-               b'<meta name="citation_author" content="De Porre, Kevin" ><meta content=\'Ferreira, Carla\' name="citation_author">'
-               b'<meta name="citation_date" content="2023/07/11" ><meta content=/storage/X.9.pdf name=citation_pdf_url>')
-    site = {"https://doi.org/10.4230/X.9": (drops, "text/html", landing),
-            "https://drops.dagstuhl.de/storage/X.9.pdf": ("", "application/pdf", pdf)}
-    oa = dict(md5="", title="VeriFx: Correct & Replicated", author="De Porre, Kevin; Ferreira, Carla", year="2023",
-              lang="", size="2 kB", ext="pdf", article=True, url="https://drops.dagstuhl.de/storage/X.9.pdf",
-              page="https://doi.org/10.4230/X.9")
+    drops, pdf = (
+        "https://drops.dagstuhl.de/entities/document/10.4230/X.9",
+        b"%PDF-1.5 " + b"x" * 3000,
+    )
+    landing = (
+        b'<meta name="citation_title" content="VeriFx: Correct &amp; Replicated\x1b" >'
+        b'<meta name="citation_author" content="De Porre, Kevin" ><meta content=\'Ferreira, Carla\' name="citation_author">'
+        b'<meta name="citation_date" content="2023/07/11" ><meta content=/storage/X.9.pdf name=citation_pdf_url>'
+    )
+    site = {
+        "https://doi.org/10.4230/X.9": (drops, "text/html", landing),
+        "https://drops.dagstuhl.de/storage/X.9.pdf": ("", "application/pdf", pdf),
+    }
+    oa = dict(
+        md5="",
+        title="VeriFx: Correct & Replicated",
+        author="De Porre, Kevin; Ferreira, Carla",
+        year="2023",
+        lang="",
+        size="2 kB",
+        ext="pdf",
+        article=True,
+        url="https://drops.dagstuhl.de/storage/X.9.pdf",
+        page="https://doi.org/10.4230/X.9",
+    )
     with web(site):
         assert open_access("doi:10.4230/X.9") == oa, open_access("doi:10.4230/X.9")
         assert open_access("deep learning") is None
         with patch.dict(search.__globals__, lg_text=lambda path: row):
-            assert search(["10.4230/X.9"]) == ([oa, r], False) and search(["10.4230/X.9"], 2) == ([r], False)
-        with patch.dict(search.__globals__, lg_text=lambda path: (_ for _ in ()).throw(OSError("down"))):
-            assert search(["10.4230/X.9"]) == ([oa], False), "open access survives LibGen being down"
+            assert search(["10.4230/X.9"]) == ([oa, r], False) and search(
+                ["10.4230/X.9"], 2
+            ) == ([r], False)
+        with patch.dict(
+            search.__globals__,
+            lg_text=lambda path: (_ for _ in ()).throw(OSError("down")),
+        ):
+            assert search(["10.4230/X.9"]) == ([oa], False), (
+                "open access survives LibGen being down"
+            )
         with tempfile.TemporaryDirectory() as d:
-            assert get_oa(oa, d) == os.path.join(d, "2023-de-porre-verifx-correct-replicated.pdf"), os.listdir(d)
-            assert get_oa(dict(oa, url="https://doi.org/10.4230/X.9"), d) is None and len(os.listdir(d)) == 1, "HTML is not kept"
-    with web({drops: (drops, "text/html", landing), "https://drops.dagstuhl.de/storage/X.9.pdf": ("", "text/html", b"<html>log in")}):
+            assert get_oa(oa, d) == os.path.join(
+                d, "2023-de-porre-verifx-correct-replicated.pdf"
+            ), os.listdir(d)
+            assert (
+                get_oa(dict(oa, url="https://doi.org/10.4230/X.9"), d) is None
+                and len(os.listdir(d)) == 1
+            ), "HTML is not kept"
+    with web(
+        {
+            drops: (drops, "text/html", landing),
+            "https://drops.dagstuhl.de/storage/X.9.pdf": (
+                "",
+                "text/html",
+                b"<html>log in",
+            ),
+        }
+    ):
         assert open_access(drops) is None, "a paywall page is not a PDF"
-    with web({drops: (drops, "text/html", landing.replace(b"/storage/X.9.pdf", b"file:///etc/passwd"))}):
+    with web(
+        {
+            drops: (
+                drops,
+                "text/html",
+                landing.replace(b"/storage/X.9.pdf", b"file:///etc/passwd"),
+            )
+        }
+    ):
         assert open_access(drops) is None, "only http(s) PDF links are followed"
     with web({drops: (drops, "text/html", b"<html>no meta")}):
         assert open_access(drops) is None
     zenodo = b'<meta name="citation_title" content="Z"><link rel="item" type="application/pdf" href="/storage/X.9.pdf">'
-    with web({drops: (drops, "text/html", zenodo), "https://drops.dagstuhl.de/storage/X.9.pdf": ("", "application/pdf", pdf)}):
-        assert open_access(drops)["url"] == oa["url"], "a link tag names the PDF when no meta tag does"
+    with web(
+        {
+            drops: (drops, "text/html", zenodo),
+            "https://drops.dagstuhl.de/storage/X.9.pdf": ("", "application/pdf", pdf),
+        }
+    ):
+        assert open_access(drops)["url"] == oa["url"], (
+            "a link tag names the PDF when no meta tag does"
+        )
     with web({abs_ + "1706.03762": (abs_ + "1706.03762", "application/pdf", pdf)}):
         direct = open_access("arXiv:1706.03762")
-        assert (direct["url"], direct["title"]) == (abs_ + "1706.03762", "1706.03762"), direct
-        assert search(["arXiv:1706.03762"]) == ([direct], False), "an arXiv id never reaches LibGen"
+        assert (direct["url"], direct["title"]) == (
+            abs_ + "1706.03762",
+            "1706.03762",
+        ), direct
+        assert search(["arXiv:1706.03762"]) == ([direct], False), (
+            "an arXiv id never reaches LibGen"
+        )
     assert "open access" in card(1, oa, 80) and "article" not in card(1, oa, 80)
-    dup = row.replace("</table>", row.split("<table id=\"tablelibgen\">")[1].replace("8336", "9336"))
+    dup = row.replace(
+        "</table>", row.split('<table id="tablelibgen">')[1].replace("8336", "9336")
+    )
     assert len(parse_libgen(dup)) == 1, "same title/format/size collapses"
-    t = row.replace("A Book", "Algo || Algo || Math").replace("<td>Ann", "<td>Ann (Author) ; [...] ; Bo (author)")
+    t = row.replace("A Book", "Algo || Algo || Math").replace(
+        "<td>Ann", "<td>Ann (Author) ; [...] ; Bo (author)"
+    )
     [t] = parse_libgen(t)
     assert (t["title"], t["author"]) == ("Algo", "Ann ; Bo"), t
     assert parse_libgen("<html>blocked</html>") == []
-    art = row.replace("A Book", "Intro 9780262046305; 026204630X").replace("<td>Ann", '<td title="Journal article">Ann')
+    art = row.replace("A Book", "Intro 9780262046305; 026204630X").replace(
+        "<td>Ann", '<td title="Journal article">Ann'
+    )
     [a] = parse_libgen(art)
     assert a["title"] == "Intro" and a["article"], a
-    assert nice_name("Introduction to Algorithms 4", "Thomas H. Cormen, Charles E. Leiserson", "2022", "pdf") \
+    assert (
+        nice_name(
+            "Introduction to Algorithms 4",
+            "Thomas H. Cormen, Charles E. Leiserson",
+            "2022",
+            "pdf",
+        )
         == "2022-cormen-introduction-to-algorithms-4.pdf"
-    assert nice_name("Über Café", "Gödel, Kurt; Escher", "1931 June", "epub") == "1931-godel-uber-cafe.epub"
-    assert nice_name("T", "", "", "pdf") == "t.pdf" and nice_name("", "", "", "pdf") is None
-    assert nice_name("Structure and Interpretation of Computer Programs", "Abelson", "1996", "pdf") \
-        == "1996-abelson-structure-and-interpretation-of-computer.pdf"  # title cut at 40, on a word
-    assert split_authors("Boldrin, Michele ; Levine, David K") == ["Boldrin, Michele", "Levine, David K"]
-    assert split_authors("Thomas H. Cormen, Charles E. Leiserson") == ["Thomas H. Cormen", "Charles E. Leiserson"]
+    )
+    assert (
+        nice_name("Über Café", "Gödel, Kurt; Escher", "1931 June", "epub")
+        == "1931-godel-uber-cafe.epub"
+    )
+    assert (
+        nice_name("T", "", "", "pdf") == "t.pdf"
+        and nice_name("", "", "", "pdf") is None
+    )
+    assert (
+        nice_name(
+            "Structure and Interpretation of Computer Programs",
+            "Abelson",
+            "1996",
+            "pdf",
+        )
+        == "1996-abelson-structure-and-interpretation-of-computer.pdf"
+    )  # title cut at 40, on a word
+    assert split_authors("Boldrin, Michele ; Levine, David K") == [
+        "Boldrin, Michele",
+        "Levine, David K",
+    ]
+    assert split_authors("Thomas H. Cormen, Charles E. Leiserson") == [
+        "Thomas H. Cormen",
+        "Charles E. Leiserson",
+    ]
     assert split_authors("Levine, David K.") == ["Levine, David K."]
-    assert surname("Boldrin, Michele ; Levine") == "Boldrin" and surname("Thomas H. Cormen, C. L") == "Cormen"
+    assert (
+        surname("Boldrin, Michele ; Levine") == "Boldrin"
+        and surname("Thomas H. Cormen, C. L") == "Cormen"
+    )
     assert classify("1-999999", 5) == ("get", [1, 2, 3, 4, 5])
-    assert classify("9" * 5000, 5)[0] == "search" and classify("i" + "9" * 5000, 5)[0] == "search"
+    assert (
+        classify("9" * 5000, 5)[0] == "search"
+        and classify("i" + "9" * 5000, 5)[0] == "search"
+    )
     assert parse_picks("1-99999999999", 3) == [1, 2, 3]
     t = row.replace("A Book", "Catch 1000000000 ed ISBN: 9780262046305")
-    assert parse_libgen(t)[0]["title"] == "Catch 1000000000 ed", parse_libgen(t)[0]["title"]
-    assert parse_libgen(row.replace("A Book", "Linear Algebra 1 Linear Algebra 1 1/3"))[0]["title"] == "Linear Algebra 1 1/3"
-    two = row.replace("</table>", row.split("<table id=\"tablelibgen\">")[1].replace("8336", "9336").replace("Ann", "Bob"))
+    assert parse_libgen(t)[0]["title"] == "Catch 1000000000 ed", parse_libgen(t)[0][
+        "title"
+    ]
+    assert (
+        parse_libgen(row.replace("A Book", "Linear Algebra 1 Linear Algebra 1 1/3"))[0][
+            "title"
+        ]
+        == "Linear Algebra 1 1/3"
+    )
+    two = row.replace(
+        "</table>",
+        row.split('<table id="tablelibgen">')[1]
+        .replace("8336", "9336")
+        .replace("Ann", "Bob"),
+    )
     assert len(parse_libgen(two)) == 2, "different authors must not collapse"
     m = "5d41402abc4b2a76b9719d911017c592"
     assert safe("Evil \x1b]52;c;cGF3bmVk\x07 \x9b31m") == "Evil ]52;c;cGF3bmVk 31m"
     assert safe_name("../../.zshrc", m) == "zshrc" and safe_name("..", m) == m
-    assert safe_name("a\\b\x1b.pdf", m) == "b.pdf" and len(safe_name("x" * 400 + ".pdf", m).encode()) <= 190
+    assert (
+        safe_name("a\\b\x1b.pdf", m) == "b.pdf"
+        and len(safe_name("x" * 400 + ".pdf", m).encode()) <= 190
+    )
     from contextlib import redirect_stdout
+
     url = "https://h.test/torrents/x'$(id).torrent"
-    rec = {"additional": {"torrent_paths": [dict(torrent_path="x'$(id).torrent", file_level1="a\x1b[2J", file_level2="")]}}
-    torrents = [dict(url=url, seeders=1, data_size=2, magnet_link="magnet:?xt=\x1b]52;c;x\x07")]
-    with patch.dict(cmd_torrent.__globals__, record=lambda md5: rec,
-                    fetch=lambda *args: io.BytesIO(json.dumps(torrents).encode())), redirect_stdout(io.StringIO()) as out:
+    rec = {
+        "additional": {
+            "torrent_paths": [
+                dict(
+                    torrent_path="x'$(id).torrent",
+                    file_level1="a\x1b[2J",
+                    file_level2="",
+                )
+            ]
+        }
+    }
+    torrents = [
+        dict(url=url, seeders=1, data_size=2, magnet_link="magnet:?xt=\x1b]52;c;x\x07")
+    ]
+    with (
+        patch.dict(
+            cmd_torrent.__globals__,
+            record=lambda md5: rec,
+            fetch=lambda *args: io.BytesIO(json.dumps(torrents).encode()),
+        ),
+        redirect_stdout(io.StringIO()) as out,
+    ):
         cmd_torrent([m])
-    assert not re.search(r"[\x00-\x1f\x7f-\x9f]", out.getvalue().replace("\n", "")), out.getvalue()
+    assert not re.search(r"[\x00-\x1f\x7f-\x9f]", out.getvalue().replace("\n", "")), (
+        out.getvalue()
+    )
     assert " " + shlex.quote(url) + " " in out.getvalue(), out.getvalue()
     import time
     from concurrent.futures import ThreadPoolExecutor
@@ -883,7 +1359,9 @@ def selftest():
         collision = Path(d) / f"a ({m[:8]}).pdf"
         original.write_bytes(b"existing original")
         collision.write_bytes(b"existing alternate")
-        with patch.dict(download.__globals__, fetch=lambda *args: TestDownload(b"hello")):
+        with patch.dict(
+            download.__globals__, fetch=lambda *args: TestDownload(b"hello")
+        ):
             saved = Path(download("https://example.test/a.pdf", d, m, "a.pdf"))
         assert saved.name == f"a ({m[:8]}-2).pdf"
         assert saved.read_bytes() == b"hello"
@@ -895,8 +1373,11 @@ def selftest():
         assert set(Path(d).iterdir()) == {original, collision, saved}
 
         no_links = OSError(errno.EOPNOTSUPP, "hard links unavailable")
-        with patch.object(os, "link", side_effect=no_links), patch.dict(
-            download.__globals__, fetch=lambda *args: TestDownload(b"hello")
+        with (
+            patch.object(os, "link", side_effect=no_links),
+            patch.dict(
+                download.__globals__, fetch=lambda *args: TestDownload(b"hello")
+            ),
         ):
             copied = Path(download("https://example.test/a.pdf", d, m, "a.pdf"))
         assert copied.name == f"a ({m[:8]}-3).pdf" and copied.read_bytes() == b"hello"
@@ -906,9 +1387,13 @@ def selftest():
             destination.write(source.read(2))
             raise OSError("interrupted copy")
 
-        with patch.object(os, "link", side_effect=no_links), patch.object(
-            shutil, "copyfileobj", side_effect=interrupted_copy
-        ), patch.dict(download.__globals__, fetch=lambda *args: TestDownload(b"hello")):
+        with (
+            patch.object(os, "link", side_effect=no_links),
+            patch.object(shutil, "copyfileobj", side_effect=interrupted_copy),
+            patch.dict(
+                download.__globals__, fetch=lambda *args: TestDownload(b"hello")
+            ),
+        ):
             try:
                 download("https://example.test/a.pdf", d, m, "a.pdf")
             except OSError as error:
@@ -920,7 +1405,9 @@ def selftest():
         class CutShort(BytesIO):
             headers = {"Content-Length": "100000"}
 
-        with patch.dict(download.__globals__, fetch=lambda *args: CutShort(b"%PDF-1.5 cut")):
+        with patch.dict(
+            download.__globals__, fetch=lambda *args: CutShort(b"%PDF-1.5 cut")
+        ):
             try:
                 download("https://example.test/a.pdf", d, None, "a.pdf")
             except OSError as error:
@@ -938,9 +1425,14 @@ def selftest():
             return super().read(n)
 
     with tempfile.TemporaryDirectory() as d:
-        with patch.dict(download.__globals__, fetch=lambda *args: ConcurrentDownload(b"hello")):
+        with patch.dict(
+            download.__globals__, fetch=lambda *args: ConcurrentDownload(b"hello")
+        ):
             with ThreadPoolExecutor(max_workers=2) as pool:
-                results = pool.map(lambda _: download("https://example.test/a.pdf", d, m, "a.pdf"), range(2))
+                results = pool.map(
+                    lambda _: download("https://example.test/a.pdf", d, m, "a.pdf"),
+                    range(2),
+                )
                 paths = {Path(path) for path in results}
         assert {file.name for file in paths} == {"a.pdf", f"a ({m[:8]}).pdf"}
         assert all(file.read_bytes() == b"hello" for file in paths)
@@ -949,37 +1441,73 @@ def selftest():
     parse_libgen(row.replace("A Book", ";" * 30000))
     assert time.time() - t0 < 1, "title regex backtracking"
     ns = argparse.Namespace
-    f = lambda **k: ns(**{**dict(ext=None, lang=None, year=None, articles=False, books=False), **k})
+    f = lambda **k: ns(
+        **{**dict(ext=None, lang=None, year=None, articles=False, books=False), **k}
+    )
     r = dict(ext="pdf", lang="English", year="2017 June", article=True)
-    assert wanted(r, f()) and wanted(r, f(ext="epub,PDF")) and not wanted(r, f(ext="epub"))
-    assert wanted(r, f(year="2017")) and wanted(r, f(year="2015-2020")) and wanted(r, f(year="2017-"))
+    assert (
+        wanted(r, f()) and wanted(r, f(ext="epub,PDF")) and not wanted(r, f(ext="epub"))
+    )
+    assert (
+        wanted(r, f(year="2017"))
+        and wanted(r, f(year="2015-2020"))
+        and wanted(r, f(year="2017-"))
+    )
     assert not wanted(r, f(year="-2016")) and not wanted(r, f(year="2018"))
     assert not wanted(dict(r, year=""), f(year="2017")) and wanted(r, f(lang="eng"))
     assert wanted(r, f(articles=True)) and not wanted(r, f(books=True))
     global text, LG
     real, LG = text, "https://" + MIRRORS[0]
-    text = lambda url, timeout=30: (_ for _ in ()).throw(OSError("down")) if MIRRORS[0] in url else "page " + url
+    text = lambda url, timeout=30: (
+        (_ for _ in ()).throw(OSError("down")) if MIRRORS[0] in url else "page " + url
+    )
     try:
-        assert lg_text("/x").startswith("page https://") and LG != "https://" + MIRRORS[0]
+        assert (
+            lg_text("/x").startswith("page https://") and LG != "https://" + MIRRORS[0]
+        )
         ms = list(mirrors())
         assert ms[0] == LG and len(ms) == len(MIRRORS), "working mirror goes first"
         item = '<li class="domain-item-dense"><a href="https://{}" class="domain-link">x</a><a class="status-badge compact {}">'
-        page = ('<a class="site-card-title">annas</a>' + item.format("annas-archive.gl", "up")
-                + '<div class="site-card"><a href="libgen.html" class="site-card-title">libgen</a>'
-                + item.format(MIRRORS[0], "down") + item.format("libgen.new", "up") + item.format("libgen.gone", "down")
-                + '<div class="site-card">' + item.format("z-lib.gl", "up"))
-        net = lambda ok: lambda url, timeout=30: page if url == SLUM else "page " + url if ok in url else (_ for _ in ()).throw(OSError("down"))
+        page = (
+            '<a class="site-card-title">annas</a>'
+            + item.format("annas-archive.gl", "up")
+            + '<div class="site-card"><a href="libgen.html" class="site-card-title">libgen</a>'
+            + item.format(MIRRORS[0], "down")
+            + item.format("libgen.new", "up")
+            + item.format("libgen.gone", "down")
+            + '<div class="site-card">'
+            + item.format("z-lib.gl", "up")
+        )
+        net = lambda ok: (
+            lambda url, timeout=30: (
+                page
+                if url == SLUM
+                else "page " + url
+                if ok in url
+                else (_ for _ in ()).throw(OSError("down"))
+            )
+        )
         slum.cache_clear()
         text, LG = net("libgen.new"), "https://" + MIRRORS[0]
-        assert slum() == {MIRRORS[0]: "down", "libgen.new": "up", "libgen.gone": "down"}, slum()
-        assert lg_text("/x") == "page https://libgen.new/x" and LG == "https://libgen.new", "open-slum finds a new domain"
-        assert "libgen.gone" not in "".join(mirrors()), "a domain open-slum reports down is not tried"
+        assert slum() == {
+            MIRRORS[0]: "down",
+            "libgen.new": "up",
+            "libgen.gone": "down",
+        }, slum()
+        assert (
+            lg_text("/x") == "page https://libgen.new/x" and LG == "https://libgen.new"
+        ), "open-slum finds a new domain"
+        assert "libgen.gone" not in "".join(mirrors()), (
+            "a domain open-slum reports down is not tried"
+        )
         text, LG = net("nowhere"), "https://" + MIRRORS[0]
         try:
             lg_text("/x")
             assert False, "every mirror is down"
         except OSError as e:
-            assert "open-slum.org reports " + MIRRORS[0] + " down, libgen.new up" in str(e), e
+            assert "open-slum.org reports " + MIRRORS[
+                0
+            ] + " down, libgen.new up" in str(e), e
     finally:
         text, LG = real, "https://" + MIRRORS[0]
         slum.cache_clear()
@@ -991,11 +1519,17 @@ def need_md5(fn):
         if not re.fullmatch(r"[0-9a-fA-F]{32}", args[0]):
             sys.exit(f"not an md5: {args[0]!r}")
         fn(args)
+
     return run
 
 
 if __name__ == "__main__":
-    cmds = dict(search=cmd_search, info=need_md5(cmd_info), get=cmd_get, torrent=need_md5(cmd_torrent))
+    cmds = dict(
+        search=cmd_search,
+        info=need_md5(cmd_info),
+        get=cmd_get,
+        torrent=need_md5(cmd_torrent),
+    )
     a = sys.argv[1:]
     if a and a[0] in ("-h", "--help", "help"):
         print(__doc__)
