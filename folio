@@ -33,7 +33,7 @@ Env:
   AA_KEY        Anna's Archive member secret key
   AA_DOMAIN     default annas-archive.gl;  LG_DOMAIN  default libgen.li
 """
-import argparse, errno, functools, hashlib, html, json, os, re, shutil, subprocess, sys, textwrap, unicodedata
+import argparse, errno, functools, hashlib, html, json, os, re, shlex, shutil, subprocess, sys, textwrap, unicodedata
 from itertools import count
 import urllib.error, urllib.parse, urllib.request
 
@@ -560,10 +560,10 @@ def cmd_torrent(args):
     by_url = {t["url"].split("/torrents/", 1)[-1]: t for t in json.load(fetch(f"{AA}/dyn/torrents.json", 120))}
     for p in paths:
         t = by_url.get(p["torrent_path"])
-        print(f"{p['torrent_path']}  file: {p['file_level1']} {p['file_level2']}".rstrip())
+        print(safe(f"{p['torrent_path']}  file: {p['file_level1']} {p['file_level2']}").rstrip())
         if t:
-            print(f"  seeders {t['seeders']}  size {t['data_size']}  {t['magnet_link']}")
-            print(f"  aria2c --select-file=<index of {p['file_level1']}> '{t['url']}'  (aria2c -S lists indexes)")
+            print(safe(f"  seeders {t['seeders']}  size {t['data_size']}  {t['magnet_link']}"))
+            print(safe(f"  aria2c --select-file=<index of {p['file_level1']}> {shlex.quote(t['url'])}  (aria2c -S lists indexes)"))
 
 
 def card(i, r, width):
@@ -852,6 +852,15 @@ def selftest():
     assert safe("Evil \x1b]52;c;cGF3bmVk\x07 \x9b31m") == "Evil ]52;c;cGF3bmVk 31m"
     assert safe_name("../../.zshrc", m) == "zshrc" and safe_name("..", m) == m
     assert safe_name("a\\b\x1b.pdf", m) == "b.pdf" and len(safe_name("x" * 400 + ".pdf", m).encode()) <= 190
+    from contextlib import redirect_stdout
+    url = "https://h.test/torrents/x'$(id).torrent"
+    rec = {"additional": {"torrent_paths": [dict(torrent_path="x'$(id).torrent", file_level1="a\x1b[2J", file_level2="")]}}
+    torrents = [dict(url=url, seeders=1, data_size=2, magnet_link="magnet:?xt=\x1b]52;c;x\x07")]
+    with patch.dict(cmd_torrent.__globals__, record=lambda md5: rec,
+                    fetch=lambda *args: io.BytesIO(json.dumps(torrents).encode())), redirect_stdout(io.StringIO()) as out:
+        cmd_torrent([m])
+    assert not re.search(r"[\x00-\x1f\x7f-\x9f]", out.getvalue().replace("\n", "")), out.getvalue()
+    assert " " + shlex.quote(url) + " " in out.getvalue(), out.getvalue()
     import time
     from concurrent.futures import ThreadPoolExecutor
     from io import BytesIO
