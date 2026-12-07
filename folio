@@ -35,7 +35,6 @@ Env:
 """
 import argparse, errno, functools, hashlib, html, json, os, re, shutil, subprocess, sys, textwrap, unicodedata
 from itertools import count
-from tempfile import NamedTemporaryFile
 import urllib.error, urllib.parse, urllib.request
 
 AA = "https://" + os.environ.get("AA_DOMAIN", "annas-archive.gl")
@@ -272,12 +271,9 @@ def download(url, outdir, md5, name):
     md5 None is an open-access PDF: nothing to match, so it must at least start like a PDF.
     """
     h, head = hashlib.md5(), b""
-    tmp = None
+    tmp = os.path.join(outdir, f".folio-{os.urandom(8).hex()}.part")
     try:
-        with fetch(url, 60, UA if md5 else OA_UA) as r, NamedTemporaryFile(
-            dir=outdir, prefix=".folio-", suffix=".part", delete=False
-        ) as f:
-            tmp = f.name
+        with fetch(url, 60, UA if md5 else OA_UA) as r, open(tmp, "xb") as f:
             cd = re.search(r"filename\*?=(?:UTF-8'')?\"?([^\";]+)", r.headers.get("Content-Disposition", ""))
             size, done = int(r.headers.get("Content-Length") or 0), 0
             while chunk := r.read(1 << 16):
@@ -296,11 +292,10 @@ def download(url, outdir, md5, name):
         name = name or (urllib.parse.unquote(cd.group(1)) if cd else digest + (".bin" if md5 else ".pdf"))
         return publish_download(tmp, outdir, safe_name(name, digest), digest)
     finally:
-        if tmp is not None:
-            try:
-                os.unlink(tmp)
-            except FileNotFoundError:
-                pass
+        try:
+            os.unlink(tmp)
+        except FileNotFoundError:
+            pass
 
 
 def normalize_query(query):
@@ -875,6 +870,9 @@ def selftest():
             saved = Path(download("https://example.test/a.pdf", d, m, "a.pdf"))
         assert saved.name == f"a ({m[:8]}-2).pdf"
         assert saved.read_bytes() == b"hello"
+        umask = os.umask(0)
+        os.umask(umask)
+        assert saved.stat().st_mode & 0o777 == 0o666 & ~umask
         assert original.read_bytes() == b"existing original"
         assert collision.read_bytes() == b"existing alternate"
         assert set(Path(d).iterdir()) == {original, collision, saved}
