@@ -38,6 +38,8 @@ Env:
   AA_DOMAIN     default annas-archive.gl;  LG_DOMAIN  default libgen.li
 """
 
+from __future__ import annotations
+
 import argparse
 import errno
 import functools
@@ -56,7 +58,8 @@ import unicodedata
 import urllib.error
 import urllib.parse
 import urllib.request
-from itertools import count
+from collections.abc import Callable, Iterator
+from typing import Any, TypedDict
 
 AA = "https://" + os.environ.get("AA_DOMAIN", "annas-archive.gl")
 # ponytail: mirrors from a 2026-09 probe, all serving the same data; LG_DOMAIN goes first.
@@ -101,11 +104,27 @@ OUTDIR = os.path.expanduser(os.environ.get("FOLIO_DIR", "~/Downloads"))
 NAME = os.environ.get("FOLIO_NAME", "[year]-[author]-[title]")
 
 
-def c(s, code):
+class Book(TypedDict):
+    md5: str
+    title: str
+    author: str
+    year: str
+    lang: str
+    size: str
+    ext: str
+    article: bool
+
+
+class Row(Book, total=False):
+    url: str
+    page: str
+
+
+def c(s: object, code: str) -> str:
     return f"\033[{code}m{s}\033[0m" if COLOR else str(s)
 
 
-def err(s, code="2"):
+def err(s: object, code: str = "2") -> None:
     print(c(s, code) if sys.stderr.isatty() else s, file=sys.stderr)
 
 
@@ -119,20 +138,22 @@ GOOD_GATEWAYS = [
 ]
 
 
-def fetch(url, timeout=30, headers=UA):
+def fetch(
+    url: str, timeout: float = 30, headers: dict[str, str] = UA
+) -> http.client.HTTPResponse:
     return urllib.request.urlopen(
         urllib.request.Request(url, headers=headers), timeout=timeout
     )
 
 
-def text(url, timeout=30):
+def text(url: str, timeout: float = 30) -> str:
     return (
         fetch(url, timeout).read(8 << 20).decode("utf-8", "replace")
     )  # cap: pages are ~100 KB
 
 
 @functools.lru_cache(None)
-def slum():
+def slum() -> dict[str, str]:
     """{domain: status} for LibGen from open-slum.org, or {} when it does not answer."""
     # ponytail: scrapes FlatMonitor's HTML (it has no JSON); a redesign there turns this into {}.
     try:
@@ -143,8 +164,8 @@ def slum():
         )
     except REMOTE_ERRORS:
         return {}
-    return dict(
-        m.groups()
+    return {
+        m[1]: m[2]
         for li in card.split("domain-item-dense")[1:]
         if (
             m := re.search(
@@ -153,10 +174,10 @@ def slum():
                 re.DOTALL,
             )
         )
-    )
+    }
 
 
-def mirrors():
+def mirrors() -> Iterator[str]:
     """LibGen base URLs, the last one that answered first; past those, the new domains open-slum.org
     reports up, so a LibGen move needs no folio release. Lazy: the monitor is asked only when reached."""
     known = [LG] + [u for u in ("https://" + d for d in MIRRORS) if u != LG]
@@ -168,7 +189,7 @@ def mirrors():
     )
 
 
-def lg_text(path):
+def lg_text(path: str) -> str:
     """GET path from the first LibGen mirror that answers, and remember it."""
     global LG
     for m in mirrors():
@@ -186,19 +207,19 @@ def lg_text(path):
     )
 
 
-def safe(s):
+def safe(s: object) -> str:
     """Drop control chars (ESC, C1, ...) from remote text before it reaches the terminal."""
     return re.sub(r"[\x00-\x1f\x7f-\x9f]", "", str(s))
 
 
-def strip(s):
+def strip(s: str) -> str:
     s = re.sub(
         r'\s[\w-]+="[^"]*"', "", s[:5000]
     )  # attrs first: libgen tooltips contain "<br>"
     return safe(re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", " ", s))).strip())
 
 
-def safe_name(name, md5):
+def safe_name(name: str, md5: str) -> str:
     """Server-chosen filename -> plain basename: no dirs, no dotfiles, no control chars, bounded length."""
     name = safe(os.path.basename(name.replace("\\", "/"))).strip().lstrip(".")
     stem, ext = os.path.splitext(name)
@@ -206,7 +227,7 @@ def safe_name(name, md5):
     return (stem or md5) + ext
 
 
-def copy_exclusive(temporary, destination):
+def copy_exclusive(temporary: str, destination: str) -> None:
     """Write a verified copy on filesystems that cannot publish with a hard link."""
     with open(temporary, "rb") as source, open(destination, "xb") as target:
         try:
@@ -220,7 +241,7 @@ def copy_exclusive(temporary, destination):
             raise
 
 
-def publish_download(temporary, outdir, name, digest):
+def publish_download(temporary: str, outdir: str, name: str, digest: str) -> str:
     """Claim an unused filename when publishing a verified download."""
     stem, ext = os.path.splitext(name)
     use_links = True
@@ -231,7 +252,9 @@ def publish_download(temporary, outdir, name, digest):
         errno.EOPNOTSUPP,
         errno.EXDEV,
     )
-    for attempt in count():
+    attempt = -1
+    while True:
+        attempt += 1
         if attempt:
             suffix = digest[:8] if attempt == 1 else f"{digest[:8]}-{attempt}"
             basename = f"{stem} ({suffix}){ext}"
@@ -258,7 +281,7 @@ def publish_download(temporary, outdir, name, digest):
             continue
 
 
-def is_isbn(d):
+def is_isbn(d: str) -> bool:
     if len(d) == 13:
         return d[:3] in ("978", "979")
     return (
@@ -267,7 +290,7 @@ def is_isbn(d):
     )
 
 
-def split_authors(a):
+def split_authors(a: str) -> list[str]:
     """'A; B', 'A & B', 'A and B', or 'First Last, First Last'; keeps 'Last, First' as one name."""
     parts = [x.strip() for x in re.split(r"\s*[;&]\s*|\s+and\s+", a) if x.strip()]
     if len(parts) == 1 and "," in a:
@@ -277,9 +300,9 @@ def split_authors(a):
     return [re.sub(r"\s*\(.*?\)", "", x).strip() for x in parts]
 
 
-def parse_libgen(page):
+def parse_libgen(page: str) -> list[Row]:
     table = re.search(r'<table[^>]*id="tablelibgen".*?</table>', page, re.DOTALL)
-    out = []
+    out: list[Row] = []
     for row in re.findall(r"<tr>.*?</tr>", table.group(0) if table else "", re.DOTALL):
         cells = re.findall(r"<td[^>]*>(.*?)</td>", row, re.DOTALL)
         md5 = re.search(r"md5=([0-9a-fA-F]{32})", row)
@@ -334,7 +357,7 @@ def parse_libgen(page):
     return sorted(uniq, key=lambda r: r["article"])  # books first, stable
 
 
-def record(md5):
+def record(md5: str) -> dict[str, Any] | None:
     """Full AA record, or None: it is members-only for most md5s (403)."""
     try:
         return json.load(fetch(f"{AA}/db/aarecord_elasticsearch/md5:{md5}.json"))
@@ -344,7 +367,7 @@ def record(md5):
         raise
 
 
-def sources(md5, rec):
+def sources(md5: str, rec: dict[str, Any] | None) -> Iterator[tuple[str, str]]:
     key = os.environ.get("AA_KEY")
     if key:
         try:
@@ -381,7 +404,7 @@ def sources(md5, rec):
             yield gw, f"https://{gw}/ipfs/{cid}"
 
 
-def download(url, outdir, md5, name):
+def download(url: str, outdir: str, md5: str | None, name: str | None) -> str | None:
     """Stream to outdir; keep it only if the md5 matches (gateways happily serve HTML with 200/206).
 
     md5 None is an open-access PDF: nothing to match, so it must at least start like a PDF.
@@ -423,7 +446,7 @@ def download(url, outdir, md5, name):
             pass
 
 
-def normalize_query(query):
+def normalize_query(query: str) -> str:
     """DOI resolver URL or doi: identifier -> bare DOI; leave other searches alone."""
     candidate = re.sub(r"^doi:\s*", "", query.strip(), flags=re.IGNORECASE)
     resolver = re.match(
@@ -435,7 +458,7 @@ def normalize_query(query):
     return candidate if DOI.fullmatch(candidate) else query
 
 
-def oa_landing(query):
+def oa_landing(query: str) -> str | None:
     """DOI, arXiv id or link -> the page that may offer an open-access PDF, else None."""
     q = normalize_query(query).strip()
     if m := ARXIV.fullmatch(q):
@@ -445,7 +468,7 @@ def oa_landing(query):
     return q if re.fullmatch(r"https?://\S+", q, re.IGNORECASE) else None
 
 
-def open_access(query):
+def open_access(query: str) -> Row | None:
     """Result row for a DOI, arXiv id or link whose page offers a free PDF, else None.
 
     Open-access publishers (DROPS, arXiv, ...) name the PDF in a citation_pdf_url meta tag,
@@ -457,7 +480,7 @@ def open_access(query):
         return None
     try:
         with fetch(page, 15, OA_UA) as r:
-            base, direct = r.geturl(), r.headers.get_content_type() == "application/pdf"
+            base, direct = r.url, r.headers.get_content_type() == "application/pdf"
             body = "" if direct else r.read(2 << 20).decode("utf-8", "replace")
         meta = {}
         for tag in re.findall(r"<meta\b[^>]*>", body, re.IGNORECASE):
@@ -526,7 +549,7 @@ def open_access(query):
     }
 
 
-def search(args, page=1):
+def search(args: list[str], page: int = 1) -> tuple[list[Row], bool]:
     """One LibGen page -> (rows, more): more is False once a page comes back short.
 
     A DOI, arXiv id or link also gets its open-access PDF, as the first row of page 1.
@@ -547,7 +570,7 @@ def search(args, page=1):
     return oa + rows, len(set(re.findall(r"md5=([0-9a-fA-F]{32})", html_))) >= 100
 
 
-def wanted(r, o):
+def wanted(r: Row, o: argparse.Namespace) -> bool:
     """Does a result pass the search filters?"""
     y = (re.search(r"\d{4}", r["year"]) or [""])[0]
     lo, dash, hi = (o.year or "").partition("-")
@@ -561,7 +584,7 @@ def wanted(r, o):
     )
 
 
-def cmd_search(args):
+def cmd_search(args: list[str]) -> None:
     ap = argparse.ArgumentParser(
         prog="folio search",
         description="Search LibGen by title, author, ISBN or DOI (bare or URL); one result per line, or JSON. "
@@ -603,7 +626,7 @@ def cmd_search(args):
         sys.exit(1)
 
 
-def cmd_info(args):
+def cmd_info(args: list[str]) -> None:
     md5 = args[0].lower()
     rec = record(md5)
     label = lambda k: c(f"  {k:<9}", "2")
@@ -628,7 +651,7 @@ def cmd_info(args):
         print(label("mirror") + f"{c(safe(name), '36')}  {safe(url)}")
 
 
-def slug(s, limit=60):
+def slug(s: str, limit: int = 60) -> str:
     s = unicodedata.normalize("NFKD", s).encode("ascii", "ignore").decode().lower()
     s = re.sub(r"[^a-z0-9]+", "-", s).strip("-")
     if len(s) <= limit or s[limit] == "-":
@@ -636,13 +659,15 @@ def slug(s, limit=60):
     return s[:limit].rsplit("-", 1)[0]
 
 
-def surname(author):
+def surname(author: str) -> str:
     """First author's family name: 'Cormen, Thomas H.' and 'Thomas H. Cormen' both give Cormen."""
     first = (split_authors(author) or [""])[0]
     return first.split(",")[0] if "," in first else (first.split() or [""])[-1]
 
 
-def nice_name(title, author, year, ext):
+def nice_name(
+    title: str | None, author: str | None, year: str | None, ext: str | None
+) -> str | None:
     """papershelf Reference preset: [year]-[author:surname]-[title:truncate40], lowercase slugs."""
     fields = {
         "author": slug(surname(author or ""), 30),
@@ -654,7 +679,7 @@ def nice_name(title, author, year, ext):
     return f"{name}.{ext}" if name and ext else None
 
 
-def open_file(path):
+def open_file(path: str) -> None:
     if os.environ.get("FOLIO_OPEN", "1") != "0":
         try:
             subprocess.run(
@@ -667,7 +692,7 @@ def open_file(path):
             pass
 
 
-def lg_meta(md5):
+def lg_meta(md5: str) -> tuple[Any, Any, Any, Any] | None:
     """(title, author, year, ext) from LibGen's JSON API, or None if it does not know the md5."""
     try:
         f = next(iter(json.loads(lg_text(f"/json.php?object=f&md5={md5}")).values()))
@@ -678,7 +703,7 @@ def lg_meta(md5):
         return None
 
 
-def get_file(md5, outdir=OUTDIR, name=None):
+def get_file(md5: str, outdir: str = OUTDIR, name: str | None = None) -> str | None:
     """name: preferred filename (papershelf style); None falls back to the record's or the server's."""
     try:
         rec = record(md5)
@@ -714,7 +739,7 @@ def get_file(md5, outdir=OUTDIR, name=None):
     err(f"  all sources failed; try `folio torrent {md5}`", "31")
 
 
-def get_oa(r, outdir=OUTDIR):
+def get_oa(r: Row, outdir: str = OUTDIR) -> str | None:
     """Download an open-access row from open_access()."""
     name = (
         None
@@ -730,7 +755,7 @@ def get_oa(r, outdir=OUTDIR):
         err(f"  {e}", "33")
 
 
-def cmd_get(args):
+def cmd_get(args: list[str]) -> None:
     ap = argparse.ArgumentParser(
         prog="folio get",
         description="Download files by md5, or open-access papers by DOI, arXiv id or link; prints each saved path.",
@@ -768,7 +793,7 @@ def cmd_get(args):
     sys.exit(1 if failed else 0)
 
 
-def cmd_torrent(args):
+def cmd_torrent(args: list[str]) -> None:
     md5 = args[0].lower()
     rec = record(md5)
     if not rec:
@@ -803,7 +828,7 @@ def cmd_torrent(args):
             )
 
 
-def card(i, r, width):
+def card(i: int, r: Row, width: int) -> str:
     """Result as a few lines: wrapped title, author, format/size/year."""
     w = max(30, min(width, 100)) - 6
     title = textwrap.wrap(
@@ -830,7 +855,7 @@ def card(i, r, width):
     return "\n".join(lines)
 
 
-def parse_picks(s, n):
+def parse_picks(s: str, n: int) -> list[int]:
     """'1,3-5' -> [1,3,4,5]; ignores out-of-range."""
     out = []
     for part in s.replace(" ", ",").split(","):
@@ -844,7 +869,7 @@ def parse_picks(s, n):
 PAGE = 10
 
 
-def classify(line, n):
+def classify(line: str, n: int) -> tuple[str, Any]:
     """Prompt input -> (action, arg). Anything that is not a command is a new search."""
     cmd = line.strip()
     low = cmd.lower()
@@ -880,11 +905,13 @@ def classify(line, n):
     return ("search", cmd) if cmd else ("bad", "empty search")
 
 
-def interactive(query):
+def interactive(query: list[str]) -> None:
     if not os.path.isdir(OUTDIR):
         sys.exit(f"no such directory: {OUTDIR} (set FOLIO_DIR)")
     width = shutil.get_terminal_size().columns
-    rows, shown, words, page, exhausted = [], 0, [], 1, True
+    rows: list[Row] = []
+    words: list[str] = []
+    shown, page, exhausted = 0, 1, True
     keys = [
         ("2", "download"),
         ("1,3-5", "several"),
@@ -895,7 +922,7 @@ def interactive(query):
         ("q", "quit"),
     ]
 
-    def footer():
+    def footer() -> None:
         left = (
             (f"{shown} of {len(rows)}{'' if exhausted else '+'} shown")
             if rows
@@ -909,7 +936,7 @@ def interactive(query):
         )
         print("  " + c(f"saves to {OUTDIR}", "90"))
 
-    def show_more():
+    def show_more() -> None:
         nonlocal shown
         kind = lambda r: (
             "open access"
@@ -927,7 +954,7 @@ def interactive(query):
         shown = min(shown + PAGE, len(rows))
         footer()
 
-    def new_search(q):
+    def new_search(q: str) -> None:
         nonlocal rows, shown, words, page, exhausted
         err(f"searching LibGen for {q!r} ...")
         try:
@@ -937,7 +964,7 @@ def interactive(query):
         exhausted = not more
         show_more() if rows else err("  no results; try fewer or different words", "33")
 
-    def next_page():
+    def next_page() -> None:
         """Past the loaded rows: fetch LibGen's next page, keep only files not already listed."""
         nonlocal page, exhausted
         err(f"  fetching page {page + 1} ...")
@@ -1044,7 +1071,7 @@ def interactive(query):
             err("  interrupted", "33")
 
 
-def selftest():
+def selftest() -> None:
     assert parse_picks("1,3-5", 4) == [1, 3, 4], parse_picks("1,3-5", 4)
     assert parse_picks("x", 4) == [] and parse_picks("2 2", 4) == [2]
     assert classify("natural language processing", 5) == (
@@ -1062,7 +1089,9 @@ def selftest():
     )
     assert classify("i2", 5) == ("info", 2) and classify("t9", 5)[0] == "bad"
     assert classify("Q", 5)[0] == "quit" and classify("", 5)[0] == "more"
-    long = {
+    long: Row = {
+        "md5": "",
+        "lang": "",
         "ext": "pdf",
         "size": "4 MB",
         "year": "2008",
@@ -1188,7 +1217,7 @@ def selftest():
         "https://doi.org/10.4230/X.9": (drops, "text/html", landing),
         "https://drops.dagstuhl.de/storage/X.9.pdf": ("", "application/pdf", pdf),
     }
-    oa = {
+    oa: Row = {
         "md5": "",
         "title": "VeriFx: Correct & Replicated",
         "author": "De Porre, Kevin; Ferreira, Carla",
@@ -1219,7 +1248,7 @@ def selftest():
                 d, "2023-de-porre-verifx-correct-replicated.pdf"
             ), os.listdir(d)
             assert (
-                get_oa(dict(oa, url="https://doi.org/10.4230/X.9"), d) is None
+                get_oa({**oa, "url": "https://doi.org/10.4230/X.9"}, d) is None
                 and len(os.listdir(d)) == 1
             ), "HTML is not kept"
     with web(
@@ -1252,12 +1281,13 @@ def selftest():
             "https://drops.dagstuhl.de/storage/X.9.pdf": ("", "application/pdf", pdf),
         }
     ):
-        assert open_access(drops)["url"] == oa["url"], (
+        linked = open_access(drops)
+        assert linked and linked["url"] == oa["url"], (
             "a link tag names the PDF when no meta tag does"
         )
     with web({abs_ + "1706.03762": (abs_ + "1706.03762", "application/pdf", pdf)}):
         direct = open_access("arXiv:1706.03762")
-        assert (direct["url"], direct["title"]) == (
+        assert direct and (direct["url"], direct["title"]) == (
             abs_ + "1706.03762",
             "1706.03762",
         ), direct
@@ -1402,7 +1432,9 @@ def selftest():
         with patch.dict(
             download.__globals__, fetch=lambda *args: TestDownload(b"hello")
         ):
-            saved = Path(download("https://example.test/a.pdf", d, m, "a.pdf"))
+            saved_path = download("https://example.test/a.pdf", d, m, "a.pdf")
+        assert saved_path
+        saved = Path(saved_path)
         assert saved.name == f"a ({m[:8]}-2).pdf"
         assert saved.read_bytes() == b"hello"
         umask = os.umask(0)
@@ -1419,7 +1451,9 @@ def selftest():
                 download.__globals__, fetch=lambda *args: TestDownload(b"hello")
             ),
         ):
-            copied = Path(download("https://example.test/a.pdf", d, m, "a.pdf"))
+            copied_path = download("https://example.test/a.pdf", d, m, "a.pdf")
+        assert copied_path
+        copied = Path(copied_path)
         assert copied.name == f"a ({m[:8]}-3).pdf" and copied.read_bytes() == b"hello"
         assert set(Path(d).iterdir()) == {original, collision, saved, copied}
 
@@ -1475,7 +1509,7 @@ def selftest():
                 lambda _: download("https://example.test/a.pdf", d, m, "a.pdf"),
                 range(2),
             )
-            paths = {Path(path) for path in results}
+            paths = {Path(path) for path in results if path}
         assert {file.name for file in paths} == {"a.pdf", f"a ({m[:8]}).pdf"}
         assert all(file.read_bytes() == b"hello" for file in paths)
         assert set(Path(d).iterdir()) == paths
@@ -1493,7 +1527,16 @@ def selftest():
             **k,
         }
     )
-    r = {"ext": "pdf", "lang": "English", "year": "2017 June", "article": True}
+    r: Row = {
+        "md5": "",
+        "title": "",
+        "author": "",
+        "size": "",
+        "ext": "pdf",
+        "lang": "English",
+        "year": "2017 June",
+        "article": True,
+    }
     assert (
         wanted(r, f()) and wanted(r, f(ext="epub,PDF")) and not wanted(r, f(ext="epub"))
     )
@@ -1503,17 +1546,19 @@ def selftest():
         and wanted(r, f(year="2017-"))
     )
     assert not wanted(r, f(year="-2016")) and not wanted(r, f(year="2018"))
-    assert not wanted(dict(r, year=""), f(year="2017")) and wanted(r, f(lang="eng"))
+    assert not wanted({**r, "year": ""}, f(year="2017")) and wanted(r, f(lang="eng"))
     assert wanted(r, f(articles=True)) and not wanted(r, f(books=True))
-    global text, LG
-    real, LG = text, "https://" + MIRRORS[0]
-    text = lambda url, timeout=30: (
+    global LG
+    LG = "https://" + MIRRORS[0]
+    first_down = lambda url, timeout=30: (
         (_ for _ in ()).throw(OSError("down")) if MIRRORS[0] in url else "page " + url
     )
     try:
-        assert (
-            lg_text("/x").startswith("page https://") and LG != "https://" + MIRRORS[0]
-        )
+        with patch.dict(globals(), text=first_down):
+            assert (
+                lg_text("/x").startswith("page https://")
+                and LG != "https://" + MIRRORS[0]
+            )
         ms = list(mirrors())
         assert ms[0] == LG and len(ms) == len(MIRRORS), "working mirror goes first"
         item = '<li class="domain-item-dense"><a href="https://{}" class="domain-link">x</a><a class="status-badge compact {}">'
@@ -1537,34 +1582,37 @@ def selftest():
             )
         )
         slum.cache_clear()
-        text, LG = net("libgen.new"), "https://" + MIRRORS[0]
-        assert slum() == {
-            MIRRORS[0]: "down",
-            "libgen.new": "up",
-            "libgen.gone": "down",
-        }, slum()
-        assert (
-            lg_text("/x") == "page https://libgen.new/x" and LG == "https://libgen.new"
-        ), "open-slum finds a new domain"
-        assert "libgen.gone" not in "".join(mirrors()), (
-            "a domain open-slum reports down is not tried"
-        )
-        text, LG = net("nowhere"), "https://" + MIRRORS[0]
-        try:
-            lg_text("/x")
-            assert False, "every mirror is down"
-        except OSError as e:
-            assert "open-slum.org reports " + MIRRORS[
-                0
-            ] + " down, libgen.new up" in str(e), e
+        LG = "https://" + MIRRORS[0]
+        with patch.dict(globals(), text=net("libgen.new")):
+            assert slum() == {
+                MIRRORS[0]: "down",
+                "libgen.new": "up",
+                "libgen.gone": "down",
+            }, slum()
+            assert (
+                lg_text("/x") == "page https://libgen.new/x"
+                and LG == "https://libgen.new"
+            ), "open-slum finds a new domain"
+            assert "libgen.gone" not in "".join(mirrors()), (
+                "a domain open-slum reports down is not tried"
+            )
+        LG = "https://" + MIRRORS[0]
+        with patch.dict(globals(), text=net("nowhere")):
+            try:
+                lg_text("/x")
+                assert False, "every mirror is down"
+            except OSError as e:
+                assert "open-slum.org reports " + MIRRORS[
+                    0
+                ] + " down, libgen.new up" in str(e), e
     finally:
-        text, LG = real, "https://" + MIRRORS[0]
+        LG = "https://" + MIRRORS[0]
         slum.cache_clear()
     print("ok")
 
 
-def need_md5(fn):
-    def run(args):
+def need_md5(fn: Callable[[list[str]], None]) -> Callable[[list[str]], None]:
+    def run(args: list[str]) -> None:
         if not re.fullmatch(r"[0-9a-fA-F]{32}", args[0]):
             sys.exit(f"not an md5: {args[0]!r}")
         fn(args)
