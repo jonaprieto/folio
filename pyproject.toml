@@ -1,0 +1,6 @@
+[tool.ruff]
+target-version = "py39"
+include = ["folio"]
+
+[tool.ty.environment]
+python-version = "3.9"
