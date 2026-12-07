@@ -286,6 +286,8 @@ def download(url, outdir, md5, name):
                     print(f"\r  {done >> 20} MB {pct}   ", end="", file=sys.stderr)
         if sys.stderr.isatty():
             print(file=sys.stderr)
+        if size and done < size:
+            raise OSError(f"incomplete download: {done} of {size} bytes")
         digest = h.hexdigest()
         if digest != md5 if md5 else b"%PDF" not in head:
             return None
@@ -619,6 +621,8 @@ def classify(line, n):
 
 
 def interactive(query):
+    if not os.path.isdir(OUTDIR):
+        sys.exit(f"no such directory: {OUTDIR} (set FOLIO_DIR)")
     width = shutil.get_terminal_size().columns
     rows, shown, words, page, exhausted = [], 0, [], 1, True
     keys = [("2", "download"), ("1,3-5", "several"), ("i2", "info"), ("t2", "torrent"),
@@ -907,6 +911,18 @@ def selftest():
                 assert str(error) == "interrupted copy"
             else:
                 raise AssertionError("a failed copy should report its error")
+        assert set(Path(d).iterdir()) == {original, collision, saved, copied}
+
+        class CutShort(BytesIO):
+            headers = {"Content-Length": "100000"}
+
+        with patch.dict(download.__globals__, fetch=lambda *args: CutShort(b"%PDF-1.5 cut")):
+            try:
+                download("https://example.test/a.pdf", d, None, "a.pdf")
+            except OSError as error:
+                assert str(error) == "incomplete download: 12 of 100000 bytes", error
+            else:
+                raise AssertionError("a download cut short must not be saved")
         assert set(Path(d).iterdir()) == {original, collision, saved, copied}
 
     initial_read = Barrier(2, timeout=5)
