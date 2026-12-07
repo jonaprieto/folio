@@ -619,6 +619,8 @@ def classify(line, n):
 
 
 def interactive(query):
+    if not os.path.isdir(OUTDIR):
+        sys.exit(f"no such directory: {OUTDIR} (set FOLIO_DIR)")
     width = shutil.get_terminal_size().columns
     rows, shown, words, page, exhausted = [], 0, [], 1, True
     keys = [("2", "download"), ("1,3-5", "several"), ("i2", "info"), ("t2", "torrent"),
