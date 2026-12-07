@@ -15,6 +15,9 @@ jobs:
       matrix:
         os: [ubuntu-latest, macos-latest]
         python: ["3.9", "3.13"]
+        exclude:
+          - os: ubuntu-latest
+            python: "3.9"
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -34,6 +37,7 @@ jobs:
       - name: Audit the formula as committed
         run: |
           brew tap-new --no-git ci/local
+          brew trust ci/local
           tap=$(brew --repository ci/local)
           cp Formula/folio.rb "$tap/Formula/folio.rb"
           brew audit --strict ci/local/folio
