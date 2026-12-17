@@ -3,8 +3,8 @@ class Folio < Formula
 
   desc "Find and download books and papers from the terminal or an AI agent"
   homepage "https://github.com/jonaprieto/folio"
-  url "https://github.com/jonaprieto/folio/archive/refs/tags/v0.4.3.tar.gz"
-  sha256 "367fe06c8a606680f72e0d19171cf8b6e22ef66a5097b8e0f9fe97c9e9907314"
+  url "https://github.com/jonaprieto/folio/archive/refs/tags/v0.5.0.tar.gz"
+  sha256 "6b8fcc3da80a224b36b60eac2cb98b7e6c60dc9883889cf49da0f02d1d0ae835"
   license "MIT"
   head "https://github.com/jonaprieto/folio.git", branch: "main"
 
