@@ -1,6 +1,6 @@
 ---
 name: folio
-description: Find and download a book or paper with the folio CLI (open-access PDFs straight from arXiv, DROPS and other publishers; otherwise LibGen search, downloads via Anna's Archive, LibGen and IPFS). Use when the user asks to find, fetch, download or get a PDF/EPUB of a specific book or paper by title, author, ISBN, DOI, arXiv id or link.
+description: Find and download a book or paper with the folio CLI (open-access PDFs straight from arXiv, DROPS and other publishers; otherwise LibGen search and download). Use when the user asks to find, fetch, download or get a PDF/EPUB of a specific book or paper by title, author, ISBN, DOI, arXiv id or link.
 ---
 
 # folio
@@ -10,10 +10,10 @@ searches LibGen and downloads a file by md5, checking the md5 of what it
 saved. Only `search` and `get` are for agents; plain `folio <query>` opens an
 interactive prompt, so never run it without a subcommand.
 
-Anna's Archive and LibGen hold a lot of copyrighted material. Use folio for what
-the user has the right to access (public domain, openly licensed, copies they
-own). If a paper is openly available (arXiv, the publisher's open-access page),
-get it that way, as below.
+LibGen holds a lot of copyrighted material. Use folio for what the user has
+the right to access (public domain, openly licensed, copies they own). If a
+paper is openly available (arXiv, the publisher's open-access page), get it
+that way, as below.
 
 ## Open access first
 
@@ -83,6 +83,4 @@ takes.
   automatically, then any newer domain open-slum.org reports up. If all fail,
   the error ends with open-slum.org's status per domain: all `down` means LibGen
   itself is out, so say so rather than retrying in a loop.
-- `folio info <md5>` and `folio torrent <md5>` need an Anna's Archive record,
-  which is members-only (`AA_KEY`) for most files.
 - `folio --help` and `folio search --help` list every flag.

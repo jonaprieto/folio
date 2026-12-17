@@ -40,16 +40,12 @@
 <text x="185.8" y="437" fill="#c9d1d9" textLength="62.4">download</text>
 <text x="263.8" y="437" fill="#58d1dd" font-weight="700" textLength="39.0">1,3-5</text>
 <text x="310.6" y="437" fill="#c9d1d9" textLength="54.6">several</text>
-<text x="380.8" y="437" fill="#58d1dd" font-weight="700" textLength="15.6">i2</text>
-<text x="404.2" y="437" fill="#c9d1d9" textLength="31.2">info</text>
-<text x="451.0" y="437" fill="#58d1dd" font-weight="700" textLength="15.6">t2</text>
-<text x="474.4" y="437" fill="#c9d1d9" textLength="54.6">torrent</text>
-<text x="544.6" y="437" fill="#58d1dd" font-weight="700">m</text>
-<text x="560.2" y="437" fill="#c9d1d9" textLength="31.2">more</text>
-<text x="607.0" y="437" fill="#58d1dd" font-weight="700" textLength="62.4">any text</text>
-<text x="677.2" y="437" fill="#c9d1d9" textLength="78.0">new search</text>
-<text x="770.8" y="437" fill="#58d1dd" font-weight="700">q</text>
-<text x="786.4" y="437" fill="#c9d1d9" textLength="31.2">quit</text>
+<text x="380.8" y="437" fill="#58d1dd" font-weight="700">m</text>
+<text x="396.4" y="437" fill="#c9d1d9" textLength="31.2">more</text>
+<text x="443.2" y="437" fill="#58d1dd" font-weight="700" textLength="62.4">any text</text>
+<text x="513.4" y="437" fill="#c9d1d9" textLength="78.0">new search</text>
+<text x="607.0" y="437" fill="#58d1dd" font-weight="700">q</text>
+<text x="622.6" y="437" fill="#c9d1d9" textLength="31.2">quit</text>
 <text x="37.6" y="456" fill="#6e7681" textLength="156.0">saves to ~/Downloads</text>
 <text x="22.0" y="475" fill="#e07ee6" font-weight="700" textLength="46.8">folio&gt;</text>
 <text x="76.6" y="475" fill="#c9d1d9">2</text>

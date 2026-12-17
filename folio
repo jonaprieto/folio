@@ -3,7 +3,7 @@
 # requires-python = ">=3.9"
 # dependencies = []
 # ///
-"""folio: search LibGen, download by md5 via Anna's Archive record data;
+"""folio: search LibGen and download by md5;
 open-access papers come straight from their publisher or arXiv.
 
   folio [query...]          interactive: search, pick by number, download; at the prompt,
@@ -15,14 +15,12 @@ open-access papers come straight from their publisher or arXiv.
                             filters: -n N, --ext pdf,epub,
                             --year 2015-2020, --lang English, --articles | --books;
                             --json for machine output; exits 1 on no results
-  folio info <md5>          Anna's Archive record summary
   folio get <md5>... [-o DIR]
-                            download (AA member API if AA_KEY set, then LibGen, then IPFS);
+                            download from LibGen, each mirror in turn;
                             prints each saved path, exits 1 if any failed
   folio get <doi|arxiv|link>... [-o DIR]
                             download the open-access PDF: 10.4230/LIPIcs.ECOOP.2023.9,
                             arXiv:1706.03762, https://drops.dagstuhl.de/entities/document/...
-  folio torrent <md5>       magnet + file path inside torrent
 
 Files are renamed like papershelf's Reference preset, [year]-[author:surname]-[title:truncate40]
 (2022-cormen-introduction-to-algorithms-4.pdf), and opened after an interactive download.
@@ -34,8 +32,7 @@ Env:
   FOLIO_DIR     download folder (default ~/Downloads)
   FOLIO_NAME    filename pattern with [author] [year] [title]; "original" keeps the server's name
   FOLIO_OPEN    0 to not open files after download
-  AA_KEY        Anna's Archive member secret key
-  AA_DOMAIN     default annas-archive.gl;  LG_DOMAIN  default libgen.li
+  LG_DOMAIN     default libgen.li
 """
 
 from __future__ import annotations
@@ -49,19 +46,16 @@ import http.client
 import json
 import os
 import re
-import shlex
 import shutil
 import subprocess
 import sys
 import textwrap
 import unicodedata
-import urllib.error
 import urllib.parse
 import urllib.request
-from collections.abc import Callable, Iterator
+from collections.abc import Iterator
 from typing import Any, TypedDict
 
-AA = "https://" + os.environ.get("AA_DOMAIN", "annas-archive.gl")
 # ponytail: mirrors from a 2026-09 probe, all serving the same data; LG_DOMAIN goes first.
 MIRRORS = list(
     dict.fromkeys(
@@ -126,16 +120,6 @@ def c(s: object, code: str) -> str:
 
 def err(s: object, code: str = "2") -> None:
     print(c(s, code) if sys.stderr.isatty() else s, file=sys.stderr)
-
-
-# ponytail: hardcoded from a 2026-09 probe; reorder when gateways die.
-GOOD_GATEWAYS = [
-    "ipfs.orbitor.dev",
-    "snapshot.4everland.link",
-    "ipfs.raribleuserdata.com",
-    "ipfs.filebase.io",
-    "magic.decentralized-content.com",
-]
 
 
 def fetch(
@@ -357,31 +341,7 @@ def parse_libgen(page: str) -> list[Row]:
     return sorted(uniq, key=lambda r: r["article"])  # books first, stable
 
 
-def record(md5: str) -> dict[str, Any] | None:
-    """Full AA record, or None: it is members-only for most md5s (403)."""
-    try:
-        return json.load(fetch(f"{AA}/db/aarecord_elasticsearch/md5:{md5}.json"))
-    except urllib.error.HTTPError as e:
-        if e.code == 403:
-            return None
-        raise
-
-
-def sources(md5: str, rec: dict[str, Any] | None) -> Iterator[tuple[str, str]]:
-    key = os.environ.get("AA_KEY")
-    if key:
-        try:
-            r = json.load(
-                fetch(
-                    f"{AA}/dyn/api/fast_download.json?md5={md5}&key={urllib.parse.quote(key)}"
-                )
-            )
-            if str(r.get("download_url")).startswith("https://"):
-                yield "aa-fast", r["download_url"]
-            else:
-                print(f"  aa-fast: {r.get('error')}", file=sys.stderr)
-        except REMOTE_ERRORS as e:
-            print(f"  aa-fast: {e}", file=sys.stderr)
+def sources(md5: str) -> Iterator[tuple[str, str]]:
     for m in mirrors():  # a mirror whose get.php fails falls through to the next
         try:
             get = re.search(
@@ -394,18 +354,10 @@ def sources(md5: str, rec: dict[str, Any] | None) -> Iterator[tuple[str, str]]:
         if not get:
             break  # mirrors share one database: absent here, absent everywhere
         yield m[8:], f"{m}/" + html.unescape(get.group(1))
-    cids = []
-    for u in (rec or {}).get("additional", {}).get("ipfs_urls") or []:
-        cid = u.get("url", "").partition("/ipfs/")[2].split("?")[0]
-        if re.fullmatch(r"[A-Za-z0-9]+", cid) and cid not in cids:
-            cids.append(cid)
-    for cid in cids:
-        for gw in GOOD_GATEWAYS:
-            yield gw, f"https://{gw}/ipfs/{cid}"
 
 
 def download(url: str, outdir: str, md5: str | None, name: str | None) -> str | None:
-    """Stream to outdir; keep it only if the md5 matches (gateways happily serve HTML with 200/206).
+    """Stream to outdir; keep it only if the md5 matches (servers happily serve HTML with 200/206).
 
     md5 None is an open-access PDF: nothing to match, so it must at least start like a PDF.
     """
@@ -626,31 +578,6 @@ def cmd_search(args: list[str]) -> None:
         sys.exit(1)
 
 
-def cmd_info(args: list[str]) -> None:
-    md5 = args[0].lower()
-    rec = record(md5)
-    label = lambda k: c(f"  {k:<9}", "2")
-    if not rec:
-        print(label("md5") + md5)
-        print(label("record") + c("members-only on Anna's Archive", "33"))
-        print(label("libgen") + f"{LG}/ads.php?md5={md5}")
-        return
-    fu, add = rec["file_unified_data"], rec["additional"]
-    print("  " + c(safe(fu.get("title_best")), "1"))
-    print(label("author") + c(safe(fu.get("author_best")), "36"))
-    print(
-        label("file")
-        + safe(
-            f"{fu.get('extension_best')}, {int(fu.get('filesize_best') or 0) >> 20} MB, {fu.get('year_best')}"
-        )
-    )
-    print(label("name") + safe(urllib.parse.unquote(add.get("filename") or "")))
-    for t in add.get("torrent_paths") or []:
-        print(label("torrent") + safe(f"{t['torrent_path']} ({t['file_level1']})"))
-    for name, url, _ in add.get("download_urls") or []:
-        print(label("mirror") + f"{c(safe(name), '36')}  {safe(url)}")
-
-
 def slug(s: str, limit: int = 60) -> str:
     s = unicodedata.normalize("NFKD", s).encode("ascii", "ignore").decode().lower()
     s = re.sub(r"[^a-z0-9]+", "-", s).strip("-")
@@ -704,31 +631,10 @@ def lg_meta(md5: str) -> tuple[Any, Any, Any, Any] | None:
 
 
 def get_file(md5: str, outdir: str = OUTDIR, name: str | None = None) -> str | None:
-    """name: preferred filename (papershelf style); None falls back to the record's or the server's."""
-    try:
-        rec = record(md5)
-    except REMOTE_ERRORS:
-        rec = None  # AA down or blocked: LibGen may still have it
-    if rec and not name:
-        fu = rec["file_unified_data"]
-        name = (
-            None
-            if NAME == "original"
-            else nice_name(
-                fu.get("title_best"),
-                fu.get("author_best"),
-                fu.get("year_best"),
-                fu.get("extension_best"),
-            )
-        )
-        name = (
-            name
-            or urllib.parse.unquote(rec["additional"].get("filename") or "")
-            or None
-        )
-    elif not name and NAME != "original" and (meta := lg_meta(md5)):
-        name = nice_name(*meta)  # no AA membership: LibGen knows the title too
-    for label, url in sources(md5, rec):
+    """name: preferred filename (papershelf style); None falls back to LibGen's metadata or the server's."""
+    if not name and NAME != "original" and (meta := lg_meta(md5)):
+        name = nice_name(*meta)
+    for label, url in sources(md5):
         err(f"  trying {label} ...")
         try:
             if path := download(url, outdir, md5, name):
@@ -736,7 +642,7 @@ def get_file(md5: str, outdir: str = OUTDIR, name: str | None = None) -> str | N
             err(f"  {label}: md5 mismatch", "33")
         except REMOTE_ERRORS as e:
             err(f"  {label}: {e}", "33")
-    err(f"  all sources failed; try `folio torrent {md5}`", "31")
+    err("  all sources failed", "31")
 
 
 def get_oa(r: Row, outdir: str = OUTDIR) -> str | None:
@@ -793,41 +699,6 @@ def cmd_get(args: list[str]) -> None:
     sys.exit(1 if failed else 0)
 
 
-def cmd_torrent(args: list[str]) -> None:
-    md5 = args[0].lower()
-    rec = record(md5)
-    if not rec:
-        sys.exit(
-            "AA record is members-only for this md5, so the torrent location is unknown"
-        )
-    paths = rec["additional"].get("torrent_paths") or []
-    if not paths:
-        sys.exit("no torrent for this file")
-    # ponytail: 20MB list fetched each call; cache it if this gets used a lot.
-    by_url = {
-        t["url"].split("/torrents/", 1)[-1]: t
-        for t in json.load(fetch(f"{AA}/dyn/torrents.json", 120))
-    }
-    for p in paths:
-        t = by_url.get(p["torrent_path"])
-        print(
-            safe(
-                f"{p['torrent_path']}  file: {p['file_level1']} {p['file_level2']}"
-            ).rstrip()
-        )
-        if t:
-            print(
-                safe(
-                    f"  seeders {t['seeders']}  size {t['data_size']}  {t['magnet_link']}"
-                )
-            )
-            print(
-                safe(
-                    f"  aria2c --select-file=<index of {p['file_level1']}> {shlex.quote(t['url'])}  (aria2c -S lists indexes)"
-                )
-            )
-
-
 def card(i: int, r: Row, width: int) -> str:
     """Result as a few lines: wrapped title, author, format/size/year."""
     w = max(30, min(width, 100)) - 6
@@ -879,13 +750,6 @@ def classify(line: str, n: int) -> tuple[str, Any]:
         return "more", None
     if low in ("?", "h", "help"):
         return "help", None
-    if re.fullmatch(r"[it]\s*\d{1,6}", low):
-        i = int(low[1:])
-        return (
-            ("info" if low[0] == "i" else "torrent", i)
-            if 1 <= i <= n
-            else ("bad", f"no result {i}")
-        )
     if re.fullmatch(r"[\d,\s-]+", low) and not re.search(
         r"\d{7}", low
     ):  # digits/ranges download
@@ -915,8 +779,6 @@ def interactive(query: list[str]) -> None:
     keys = [
         ("2", "download"),
         ("1,3-5", "several"),
-        ("i2", "info"),
-        ("t2", "torrent"),
         ("m", "more"),
         ("any text", "new search"),
         ("q", "quit"),
@@ -1008,39 +870,6 @@ def interactive(query: list[str]) -> None:
                     next_page()
                 else:
                     err("  no more results; type a new search or q")
-            elif action in ("info", "torrent"):
-                r = rows[arg - 1]
-                try:
-                    if r.get("url"):
-                        print("  " + c(r["title"], "1") + "\n  " + c(r["author"], "36"))
-                        print(c(f"  open access, no md5 or torrent  {r['url']}", "90"))
-                        continue
-                    if action == "info" and not record(r["md5"]):
-                        print("  " + c(r["title"], "1") + "\n  " + c(r["author"], "36"))
-                        print(
-                            c(
-                                "  "
-                                + "  ".join(
-                                    x
-                                    for x in (r["ext"], r["size"], r["year"], r["lang"])
-                                    if x
-                                ),
-                                "90",
-                            )
-                        )
-                        print(
-                            c(
-                                f"  md5 {r['md5']}  (no Anna's Archive metadata without membership)",
-                                "90",
-                            )
-                        )
-                        print(f"  {LG}/ads.php?md5={r['md5']}")
-                        continue
-                    (cmd_info if action == "info" else cmd_torrent)([r["md5"]])
-                except SystemExit as e:
-                    err(f"  {e}", "33")
-                except REMOTE_ERRORS as e:
-                    err(f"  failed: {e}", "31")
             elif action == "get":
                 for i in arg:
                     r = rows[i - 1]
@@ -1087,7 +916,6 @@ def selftest() -> None:
         "get",
         [1, 3, 4],
     )
-    assert classify("i2", 5) == ("info", 2) and classify("t9", 5)[0] == "bad"
     assert classify("Q", 5)[0] == "quit" and classify("", 5)[0] == "more"
     long: Row = {
         "md5": "",
@@ -1379,41 +1207,6 @@ def selftest() -> None:
         safe_name("a\\b\x1b.pdf", m) == "b.pdf"
         and len(safe_name("x" * 400 + ".pdf", m).encode()) <= 190
     )
-    from contextlib import redirect_stdout
-
-    url = "https://h.test/torrents/x'$(id).torrent"
-    rec = {
-        "additional": {
-            "torrent_paths": [
-                {
-                    "torrent_path": "x'$(id).torrent",
-                    "file_level1": "a\x1b[2J",
-                    "file_level2": "",
-                }
-            ]
-        }
-    }
-    torrents = [
-        {
-            "url": url,
-            "seeders": 1,
-            "data_size": 2,
-            "magnet_link": "magnet:?xt=\x1b]52;c;x\x07",
-        }
-    ]
-    with (
-        patch.dict(
-            cmd_torrent.__globals__,
-            record=lambda md5: rec,
-            fetch=lambda *args: io.BytesIO(json.dumps(torrents).encode()),
-        ),
-        redirect_stdout(io.StringIO()) as out,
-    ):
-        cmd_torrent([m])
-    assert not re.search(r"[\x00-\x1f\x7f-\x9f]", out.getvalue().replace("\n", "")), (
-        out.getvalue()
-    )
-    assert " " + shlex.quote(url) + " " in out.getvalue(), out.getvalue()
     import time
     from concurrent.futures import ThreadPoolExecutor
     from io import BytesIO
@@ -1563,8 +1356,8 @@ def selftest() -> None:
         assert ms[0] == LG and len(ms) == len(MIRRORS), "working mirror goes first"
         item = '<li class="domain-item-dense"><a href="https://{}" class="domain-link">x</a><a class="status-badge compact {}">'
         page = (
-            '<a class="site-card-title">annas</a>'
-            + item.format("annas-archive.gl", "up")
+            '<a class="site-card-title">scihub</a>'
+            + item.format("sci-hub.se", "up")
             + '<div class="site-card"><a href="libgen.html" class="site-card-title">libgen</a>'
             + item.format(MIRRORS[0], "down")
             + item.format("libgen.new", "up")
@@ -1611,21 +1404,10 @@ def selftest() -> None:
     print("ok")
 
 
-def need_md5(fn: Callable[[list[str]], None]) -> Callable[[list[str]], None]:
-    def run(args: list[str]) -> None:
-        if not re.fullmatch(r"[0-9a-fA-F]{32}", args[0]):
-            sys.exit(f"not an md5: {args[0]!r}")
-        fn(args)
-
-    return run
-
-
 if __name__ == "__main__":
     cmds = {
         "search": cmd_search,
-        "info": need_md5(cmd_info),
         "get": cmd_get,
-        "torrent": need_md5(cmd_torrent),
     }
     a = sys.argv[1:]
     if a and a[0] in ("-h", "--help", "help"):
@@ -1633,8 +1415,6 @@ if __name__ == "__main__":
     elif a and a[0] == "selftest":
         selftest()
     elif a and a[0] in cmds:
-        if len(a) < 2 and a[0] in ("info", "torrent"):
-            sys.exit(f"usage: folio {a[0]} <md5>")
         try:
             cmds[a[0]](a[1:])
         except KeyboardInterrupt:
