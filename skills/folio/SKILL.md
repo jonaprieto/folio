@@ -10,6 +10,9 @@ searches LibGen and downloads a file by md5, checking the md5 of what it
 saved. Only `search` and `get` are for agents; plain `folio <query>` opens an
 interactive prompt, so never run it without a subcommand.
 
+On Omarchy, `folio` is the file manager. If `folio-get` is on the `PATH`, it is
+this tool: use it in place of `folio` in every command below.
+
 LibGen holds a lot of copyrighted material. Use folio for what the user has
 the right to access (public domain, openly licensed, copies they own). If a
 paper is openly available (arXiv, the publisher's open-access page), get it
