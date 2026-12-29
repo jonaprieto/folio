@@ -45,6 +45,13 @@ folio selftest
 
 Or clone the repo and symlink `folio` into a directory on your `PATH`.
 
+On Omarchy, `folio` is already the name of the file manager. Install this one under another name so it does not hide it, and use that name in every command below:
+
+```sh
+ln -s "$PWD/folio" ~/.local/bin/folio-get   # from the cloned repo
+folio-get search deep learning goodfellow
+```
+
 ## Usage
 
 Run `folio` with a query to search, then type a result's number to download it. To fetch papers you already know, pass their DOIs, arXiv ids or links to `folio get`:
